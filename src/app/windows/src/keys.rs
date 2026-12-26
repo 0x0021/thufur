@@ -16,6 +16,8 @@ pub const VK_RETURN: u32 = 0x0d;
 
 pub fn usage(scan: u32, extended: bool, virtual_key: u32) -> Option<u8> {
     let usage = match (extended, scan) {
+        // WinUI can omit Tab's scan code on key down.
+        (false, 0) if virtual_key == windows_reactor::VirtualKey::TAB.0 => PLAIN[0x0f],
         // Pause shares NumLock's code, and Windows marks NumLock extended.
         (false, 0x45) if virtual_key == VK_PAUSE => 0x48,
         (true, 0x45) => 0x53,
