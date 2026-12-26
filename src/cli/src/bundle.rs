@@ -106,7 +106,6 @@ struct Bridged {
     sockets: bundle::RuntimeDirectory,
 }
 
-#[cfg(any(target_os = "macos", windows))]
 impl Bridged {
     fn start(config: &Config, interface: Option<&str>) -> Result<Self, String> {
         let sockets = bundle::runtime_directory("net.vm")?;
@@ -120,14 +119,8 @@ impl Bridged {
     }
 }
 
-/// Starts the bridge `config` asks for. vmnet opens one here only for root,
-/// so the command line runs under sudo for it, and then becomes the user
-/// who ran sudo again before it touches the bundle, whose files stay theirs.
 #[cfg(target_os = "macos")]
-fn bridge(config: &Config, prepare: bool) -> Result<Option<Bridged>, String> {
-    if !prepare || !config.network.bridged() {
-        return Ok(None);
-    }
+fn bridge_as_root(config: &Config) -> Result<Bridged, String> {
     if !rustix::process::geteuid().is_root() {
         return Err(
             "A bridged network needs root on the command line: run the machine with \
@@ -160,25 +153,7 @@ fn bridge(config: &Config, prepare: bool) -> Result<Option<Bridged>, String> {
             return Err(std::io::Error::last_os_error().to_string());
         }
     }
-    Ok(Some(bridged))
-}
-
-#[cfg(windows)]
-fn bridge(config: &Config, prepare: bool) -> Result<Option<Bridged>, String> {
-    (prepare && config.network.bridged())
-        .then(|| Bridged::start(config, config.network.interface.as_deref()))
-        .transpose()
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn bridge(config: &Config, _: bool) -> Result<Option<Bridged>, String> {
-    if config.network.bridged() {
-        return Err(
-            "Bridged networking is unavailable here. Set network.mode = \"nat\" in config.toml."
-                .into(),
-        );
-    }
-    Ok(None)
+    Ok(bridged)
 }
 
 /// The user and group that ran sudo.
@@ -266,9 +241,10 @@ pub fn open(
         );
     }
     let architecture = config.hardware.architecture;
-    // First, so that nothing in the bundle is made as root.
-    #[cfg(not(windows))]
-    let bridge = bridge(&config, prepare)?;
+    let start_bridge = prepare && config.network.bridged();
+    // Drop sudo privileges before writing to the bundle.
+    #[cfg(target_os = "macos")]
+    let bridge = start_bridge.then(|| bridge_as_root(&config)).transpose()?;
     let lock = prepare.then(|| bundle::lock(path)).transpose()?;
     let disks = bundle::disks(path, &config)?;
     let removable = bundle::removable(path, &config)?;
@@ -300,9 +276,11 @@ pub fn open(
         .transpose()?;
     let floppy = bundle::floppy_drive_of(path, &config)?;
     let graphics = graphics_memory(&config, saved.as_ref())?;
-    // After the checks, since this asks the user for consent.
-    #[cfg(windows)]
-    let bridge = bridge(&config, prepare)?;
+    // Check the bundle before asking for permission.
+    #[cfg(not(target_os = "macos"))]
+    let bridge = start_bridge
+        .then(|| Bridged::start(&config, config.network.interface.as_deref()))
+        .transpose()?;
     let mut machine = machine::machine(
         &config,
         graphics,
@@ -318,10 +296,10 @@ pub fn open(
             None if config.network.bridged() => protocol::NetworkBackend::Bridge {
                 socket: "net.vm".into(),
                 peer: "net".into(),
-                mac: if cfg!(windows) {
-                    thufur_platform::guest_mac(config.id.as_bytes())
-                } else {
+                mac: if cfg!(target_os = "macos") {
                     [0; 6]
+                } else {
+                    thufur_platform::guest_mac(config.id.as_bytes())
                 },
             },
             None => config.network.user_backend(),

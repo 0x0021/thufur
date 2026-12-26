@@ -563,7 +563,8 @@ fn canonical(path: &Path) -> Result<PathBuf, String> {
 /// monitor.
 fn start(path: &Path, restore: bool) -> Result<Machine, String> {
     // Consent to bridge comes before the monitor.
-    let consent = cfg!(windows) && thufur_config::bundle::read_config(path)?.network.bridged();
+    let consent =
+        !cfg!(target_os = "macos") && thufur_config::bundle::read_config(path)?.network.bridged();
     let timeout = Duration::from_secs(if consent { 300 } else { 30 });
     let runtime = thufur_config::bundle::runtime_directory("monitor")?;
     let socket = runtime.join("monitor");

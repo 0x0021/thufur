@@ -48,7 +48,8 @@ pub fn tap(bridge: &str) -> Result<(OwnedFd, String), String> {
     match create_tap(bridge) {
         Ok(tap) => Ok(tap),
         Err(error) if denied(&error) => privileged(&["tap", bridge])
-            .map(|(fd, name)| (fd, String::from_utf8_lossy(&name).into_owned())),
+            .map(|(fd, name)| (fd, String::from_utf8_lossy(&name).into_owned()))
+            .map_err(|e| format!("Cannot attach a TAP device to {bridge}. {e}")),
         Err(error) => Err(format!("The bridge {bridge}: {error}")),
     }
 }
@@ -252,7 +253,7 @@ fn helper() -> Option<PathBuf> {
 }
 
 fn privileged(arguments: &[&str]) -> Result<(OwnedFd, Vec<u8>), String> {
-    let helper = helper().ok_or("Thufur’s helper is not installed beside it.")?;
+    let helper = helper().ok_or("Install thufur-helper alongside Thufur.")?;
     let (ours, theirs) = UnixStream::pair().map_err(|e| e.to_string())?;
     let child = Command::new("pkexec")
         .arg(&helper)
@@ -266,7 +267,8 @@ fn privileged(arguments: &[&str]) -> Result<(OwnedFd, Vec<u8>), String> {
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     let said = String::from_utf8_lossy(&output.stderr).trim().to_owned();
     received.map_err(|_| match output.status.code() {
-        Some(126 | 127) => "The system did not allow it.".into(),
+        Some(126) => "Authorization was canceled.".into(),
+        Some(127) => "Check polkit authorization for this session.".into(),
         _ if said.is_empty() => format!("Thufur’s helper failed ({}).", output.status),
         _ => said,
     })
