@@ -15,6 +15,7 @@ pub const STATUS_DSC: u8 = 1 << 4;
 pub const STATUS_DRDY: u8 = 1 << 6;
 const ERROR_ABORTED: u8 = 1 << 2;
 const ERROR_NO_MEDIUM: u8 = 1 << 1;
+const ERROR_WRITE_PROTECTED: u8 = 1 << 6;
 const SECTOR: usize = 512;
 /// The most bytes moved per backend call.
 const CHUNK: usize = 128 << 10;
@@ -375,11 +376,12 @@ impl Removable {
     pub fn new(block: Option<Box<dyn Block>>, model: &str, serial: &str) -> Self {
         let mut empty = [0u16; 256];
         names(&mut empty, model, serial);
-        // Removable media; LBA.
-        (empty[0], empty[49]) = (0x0080, 0x0200);
+        // Keep GET MEDIA STATUS available after ejection.
+        (empty[0], empty[49], empty[127]) = (0x0080, 0x0200, 1);
         let medium = block.map(|block| {
             let mut disk = Disk::new(block, model, serial);
-            disk.identify[0] = 0x0080;
+            disk.identify[0] = empty[0];
+            disk.identify[127] = empty[127];
             disk
         });
         Self {
@@ -404,6 +406,11 @@ impl Removable {
     fn execute(&self, registers: &Registers, transfer: &mut dyn Transfer) -> Completion {
         let mut medium = self.medium.lock().unwrap();
         match (registers.command, medium.as_ref()) {
+            (0xda, Some(disk)) if disk.block.read_only() => Completion {
+                error: ERROR_WRITE_PROTECTED,
+                ..Completion::ABORTED
+            },
+            (0xda, Some(_)) => Completion::OK,
             // Door lock and unlock: the medium stays until the guest ejects it.
             (0xde | 0xdf, _) => Completion::OK,
             // MEDIA EJECT.

@@ -501,7 +501,7 @@ impl Ide {
                 channel.status = STATUS_READY;
                 self.raise(index, channel);
             }
-            0x40..=0x42 | 0xe0..=0xe7 | 0xea | 0xef | 0x06 => {
+            0x40..=0x42 | 0xda | 0xe0..=0xe7 | 0xea | 0xed | 0xef | 0x06 => {
                 self.run_plain(index, channel, command);
             }
             _ => {
@@ -1006,12 +1006,7 @@ mod tests {
         }
     }
 
-    /// A PIO READ (12) larger than the channel holds at once reaches the
-    /// guest whole, in DRQ blocks that cut across the drive's blocks.
-    #[test]
-    fn a_pio_read_streams_through_the_data_port() {
-        const BLOCKS: u32 = 300;
-        const LIMIT: usize = 0x7ffe;
+    fn controller(drive: Drive) -> Arc<Ide> {
         let ram = crate::memory::new(&[(0, 0x1000)]).unwrap();
         let link = Link::new(Box::new(Quiet), None);
         let context = Context {
@@ -1020,13 +1015,42 @@ mod tests {
             clock: Arc::new(Clock::paused_at(0)),
             ram: None,
         };
-        let cdrom = scsi::Cdrom::new(Some(Box::new(Disc(400))));
-        let drive = Drive::Optical(ata::Optical::new(cdrom, "DVD", "1"));
         let options = Options {
             drives: [[Some(drive), None], [None, None]],
             lines: [Box::new(Quiet), Box::new(Quiet)],
         };
-        let ide = Ide::build(context, options).unwrap();
+        Ide::build(context, options).unwrap()
+    }
+
+    #[test]
+    fn media_status_distinguishes_a_read_only_disk_from_an_empty_drive() {
+        let disk = ata::Removable::new(Some(Box::new(Disc(1))), "Disk", "1");
+        let ports = Ports(controller(Drive::Removable(Box::new(disk))), 0);
+        let check = |expected| {
+            ports.write(7, &[0xec]);
+            let mut id = [0; SECTOR];
+            ports.read(0, &mut id);
+            assert_eq!(id[127 * 2] & 3, 1);
+            ports.write(7, &[0xda]);
+            let mut byte = [0];
+            ports.read(7, &mut byte);
+            assert_ne!(byte[0] & STATUS_ERR, 0);
+            ports.read(1, &mut byte);
+            assert_eq!(byte[0], expected);
+        };
+        check(0x40);
+        ports.write(7, &[0xed]);
+        check(0x02);
+    }
+
+    /// A PIO READ (12) larger than the channel holds at once reaches the
+    /// guest whole, in DRQ blocks that cut across the drive's blocks.
+    #[test]
+    fn a_pio_read_streams_through_the_data_port() {
+        const BLOCKS: u32 = 300;
+        const LIMIT: usize = 0x7ffe;
+        let cdrom = scsi::Cdrom::new(Some(Box::new(Disc(400))));
+        let ide = controller(Drive::Optical(ata::Optical::new(cdrom, "DVD", "1")));
         let ports = Ports(Arc::clone(&ide), 0);
         let status = || {
             let mut value = [0];
