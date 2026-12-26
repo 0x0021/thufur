@@ -23,7 +23,7 @@ use std::{
         Arc, Condvar, Mutex, MutexGuard, Weak,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
+    thread::{self, JoinHandle},
     time::Duration,
 };
 use thufur_platform::LocalStream;
@@ -118,9 +118,10 @@ pub struct Carrier {
     changed: Condvar,
     wake: Mutex<Option<Wake>>,
     /// The current connection, shut down when the carrier goes.
-    stream: Mutex<Option<LocalStream>>,
+    stream: Mutex<Option<Arc<LocalStream>>>,
     /// The machine ended; the carrier connects no more.
     stopped: AtomicBool,
+    thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Carrier {
@@ -165,11 +166,13 @@ impl Carrier {
             wake: Mutex::default(),
             stream: Mutex::default(),
             stopped: AtomicBool::new(false),
+            thread: Mutex::default(),
         });
         let this = Arc::downgrade(&carrier);
-        thread::Builder::new()
+        let thread = thread::Builder::new()
             .name("guest-tools".into())
             .spawn(move || connections(this))?;
+        *carrier.thread.lock().unwrap() = Some(thread);
         Ok(carrier)
     }
 
@@ -243,6 +246,11 @@ impl Drop for Running {
     fn drop(&mut self) {
         self.0.stopped.store(true, Ordering::SeqCst);
         self.0.replug();
+        // The controller can keep the old VM alive across a reset.
+        if let Some(thread) = self.0.thread.lock().unwrap().take() {
+            thread.thread().unpark();
+            let _ = thread.join();
+        }
     }
 }
 
@@ -258,27 +266,31 @@ fn connections(this: Weak<Carrier>) {
                 return;
             }
             match LocalStream::connect(&carrier.socket) {
-                Ok(stream) => break stream,
+                Ok(stream) => break Arc::new(stream),
                 Err(_) => {
                     drop(carrier);
-                    thread::sleep(ABSENT);
+                    thread::park_timeout(ABSENT);
                 }
             }
         };
-        let (Ok(reader), Some(carrier)) = (stream.try_clone(), this.upgrade()) else {
+        let Some(carrier) = this.upgrade() else {
             return;
         };
         *carrier.lock() = State::default();
-        *carrier.stream.lock().unwrap() = Some(stream);
+        *carrier.stream.lock().unwrap() = Some(Arc::clone(&stream));
+        if carrier.stopped.load(Ordering::SeqCst) {
+            return;
+        }
         carrier
             .controller
             .plug(carrier.port, Some(Arc::clone(&carrier) as _));
         drop(carrier);
         let reading = {
             let this = this.clone();
-            thread::spawn(move || read(this, reader))
+            let reader = Arc::clone(&stream);
+            thread::spawn(move || read(this, &reader))
         };
-        write(&this);
+        write(&this, &stream);
         let Some(carrier) = this.upgrade() else {
             return;
         };
@@ -293,12 +305,12 @@ fn connections(this: Weak<Carrier>) {
         };
         carrier.controller.plug(carrier.port, None);
         drop(carrier);
-        thread::sleep(ABSENT);
+        thread::park_timeout(ABSENT);
     }
 }
 
 /// Moves the session's bytes to bulk IN, one transfer at a time.
-fn read(this: Weak<Carrier>, mut stream: LocalStream) {
+fn read(this: Weak<Carrier>, mut stream: &LocalStream) {
     let mut buffer = vec![0; TRANSFER];
     loop {
         let read = match stream.read(&mut buffer) {
@@ -327,7 +339,7 @@ fn read(this: Weak<Carrier>, mut stream: LocalStream) {
 }
 
 /// Moves bulk OUT transfers to the session until the connection breaks.
-fn write(this: &Weak<Carrier>) {
+fn write(this: &Weak<Carrier>, mut stream: &LocalStream) {
     loop {
         let Some(carrier) = this.upgrade() else {
             return;
@@ -347,13 +359,7 @@ fn write(this: &Weak<Carrier>) {
             continue;
         };
         drop(state);
-        let stream = carrier
-            .stream
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|stream| stream.try_clone().ok());
-        let written = stream.is_some_and(|mut stream| stream.write_all(&data).is_ok());
+        let written = stream.write_all(&data).is_ok();
         let mut state = carrier.lock();
         if !written {
             state.broken = true;

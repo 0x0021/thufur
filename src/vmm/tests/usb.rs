@@ -352,7 +352,8 @@ fn ehci_carries_the_guest_tools_carrier_at_high_speed() {
     let mut answer = [0; 4];
     ram.read_slice(&mut answer, GuestAddress(DATA)).unwrap();
     assert_eq!(&answer, b"pong");
-    drop(carrier);
+    drop(carrier::Running(carrier));
+    assert_eq!(read(PORT_0) & 1, 0);
     let _ = std::fs::remove_file(socket);
 }
 
