@@ -15,7 +15,7 @@
 - **Thufur Tools.** Copy, drag files and share folders between the two systems, and control the music playing inside.
 - **Graphics.** DirectX in Windows runs on your GPU, through Metal or Vulkan.
 - **USB devices.** Hand a USB device to a virtual machine.
-- **Save and resume.** Save a running virtual machine, and pick up where you left off.
+- **Save and snapshots.** Save a running virtual machine to pick up where you left off, and take snapshots you can restore later.
 - **Virtualization and translation.** Thufur's own VMM runs systems made for your processor natively, and its translator runs the others.
 
 The [compatibility page](https://thufur.zhs.moe/compatibility) shows what each platform supports.

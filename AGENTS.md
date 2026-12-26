@@ -17,6 +17,7 @@ Thufur is a cross-platform virtual machine app with its own VMM. [ARCHITECTURE.m
 - Comments explain only a non-obvious why. Don't use them to organize or summarize code, or to narrate its history.
 - UI text goes in the localization resources, translated into every language they already have. Reuse their existing terms, and the platform's own for system features.
 - Extend an existing script, `make` target or `thufur` command before adding one, and add one only for a recurring task. Keep one-off probes out of the repository.
+- Note AI help in commits with `Assisted-by: <Tool> (<Model>)`, one line per tool, with no email or extra text. Keep `Co-authored-by:` for humans.
 
 ## Tests
 

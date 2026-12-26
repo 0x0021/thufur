@@ -8,7 +8,7 @@ Thufur takes bug fixes, compatibility fixes for guests and hosts, and correction
 
 ## Use of AI
 
-Thufur is developed largely with AI tools, and you may use them too. Say which tools and models you used and for what, test what you change, and be ready to answer questions about it. Whoever submits a change is responsible for it.
+Thufur is developed largely with AI tools, and you may use them too. Note them in [commit trailers](#commits), test what you change, and be ready to answer questions about it. Whoever submits a change is responsible for it.
 
 ## Building and testing
 
@@ -55,7 +55,7 @@ Add a test only when a change could regress unnoticed and no existing test cover
 
 ## Commits
 
-Use [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`, such as `fix(vmm): …` or `feat(app): …`, with one coherent change per commit.
+Use [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): summary`, such as `fix(vmm): …` or `feat(app): …`, with one coherent change per commit. Note AI help with `Assisted-by: <Tool> (<Model>)` (or `<Model>`), one line per tool, with no email or extra text. Keep `Co-authored-by:` for humans.
 
 ## Licensing
 

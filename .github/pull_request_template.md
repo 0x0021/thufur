@@ -18,7 +18,3 @@ More than a few lines need an issue first, to agree on the approach.
 
 - [ ] This is a fix or a correction, not a new feature, and covers one thing.
 - [ ] I understand this change and can explain how it works.
-
-## Use of AI
-
-<!-- Name the tools and models you used and what for, or write "None". -->
