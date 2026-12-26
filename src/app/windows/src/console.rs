@@ -21,6 +21,7 @@ use crate::{
     screen, sdk, sharing,
     window::{self, Event},
 };
+pub use bar::power_button;
 use devices::Peripherals;
 use display::Signal;
 use input::Input;
@@ -47,7 +48,6 @@ pub enum Message {
     Resized,
     Settled,
     Perform(Operation),
-    SecureAttention,
     Disconnect(Uuid),
     Nothing,
     Window(usize),
@@ -515,7 +515,6 @@ impl Component for Console {
                 self.send_size();
             }
             Message::Perform(operation) => self.perform(operation),
-            Message::SecureAttention => self.secure_attention(),
             Message::Disconnect(agent) => shared().disconnect_agent(agent),
             Message::Nothing => {}
             Message::Answered(result) => self.answered(result, context),
@@ -603,10 +602,7 @@ impl Component for Console {
         let commands = Grid::new()
             .columns([GridLength::STAR, GridLength::Auto])
             .margin(Thickness::new(8.0, 4.0, 8.0, 4.0))
-            .children((
-                self.toolbar(view, context),
-                self.end(context).grid_column(1),
-            ));
+            .children((self.toolbar(context), self.end(context).grid_column(1)));
         let hint = tr("ReleasePointerHint");
         let outdated = view
             .is_some_and(|view| view.state.status == Status::Running && view.tools_need_update());

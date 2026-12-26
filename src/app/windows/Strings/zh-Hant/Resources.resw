@@ -180,11 +180,17 @@
   <data name="CommandReset" xml:space="preserve">
     <value>重設</value>
   </data>
+  <data name="CommandRestore" xml:space="preserve">
+    <value>恢復</value>
+  </data>
   <data name="CommandResume" xml:space="preserve">
     <value>繼續</value>
   </data>
   <data name="CommandSave" xml:space="preserve">
-    <value>儲存</value>
+    <value>儲存狀態</value>
+  </data>
+  <data name="CommandSendCtrlAltDelete" xml:space="preserve">
+    <value>傳送 Ctrl+Alt+Delete</value>
   </data>
   <data name="CommandShowLocation" xml:space="preserve">
     <value>開啟檔案位置</value>
@@ -202,7 +208,7 @@
     <value>再試一次</value>
   </data>
   <data name="CommandTurnOff" xml:space="preserve">
-    <value>關閉</value>
+    <value>強制關閉</value>
   </data>
   <data name="ConfirmDelete" xml:space="preserve">
     <value>虛擬機器及其磁碟將移至資源回收筒。</value>
@@ -223,22 +229,22 @@
     <value>要移除「{name}」嗎？</value>
   </data>
   <data name="ConfirmReset" xml:space="preserve">
-    <value>如果重設虛擬機器，其中所有未儲存的資料都將遺失。</value>
+    <value>重設會立即重新啟動虛擬機器，所有未儲存的資料都將遺失。</value>
   </data>
   <data name="ConfirmResetTitle" xml:space="preserve">
     <value>要重設虛擬機器嗎？</value>
   </data>
   <data name="ConfirmShutDown" xml:space="preserve">
-    <value>將要求虛擬機器中的作業系統關機。其中的程式可能會遺失未儲存的資料。</value>
+    <value>將要求虛擬機器中的作業系統關機。已暫停的虛擬機器會先繼續執行。未儲存的資料可能會遺失。</value>
   </data>
   <data name="ConfirmShutDownTitle" xml:space="preserve">
     <value>要將虛擬機器關機嗎？</value>
   </data>
   <data name="ConfirmTurnOff" xml:space="preserve">
-    <value>關閉虛擬機器就像拔掉它的電源，其中所有未儲存的資料都將遺失。</value>
+    <value>強制關閉虛擬機器相當於直接切斷電源，所有未儲存的資料都將遺失。</value>
   </data>
   <data name="ConfirmTurnOffTitle" xml:space="preserve">
-    <value>要關閉虛擬機器嗎？</value>
+    <value>要強制關閉虛擬機器嗎？</value>
   </data>
   <data name="ConflictMessage" xml:space="preserve">
     <value>如果虛擬機器是移到這裡的，請取代無法使用的那一部。如果這是複本，請保留兩者，複本會取得自己的識別碼。</value>
@@ -726,6 +732,9 @@
   <data name="StatusPausing" xml:space="preserve">
     <value>正在暫停…</value>
   </data>
+  <data name="StatusRestoring" xml:space="preserve">
+    <value>正在恢復…</value>
+  </data>
   <data name="StatusResuming" xml:space="preserve">
     <value>正在繼續…</value>
   </data>
@@ -835,7 +844,7 @@
     <value>不包含記憶體內容。請先在虛擬機器中儲存工作。</value>
   </data>
   <data name="SnapshotNeedsNoState" xml:space="preserve">
-    <value>請先啟動虛擬機器或刪除儲存的狀態。</value>
+    <value>請先恢復或刪除儲存的狀態。</value>
   </data>
   <data name="SnapshotNeedsShutDown" xml:space="preserve">
     <value>還原前請先將虛擬機器關機。</value>

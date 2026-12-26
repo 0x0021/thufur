@@ -1,9 +1,9 @@
 use super::{Detail, Item, Library, Message};
 use crate::{
     app::{identity, shared},
-    console::Console,
+    console::{Console, power_button},
     i18n::tr,
-    icons::{self, PAUSE, POWER, SAVE, menu_item},
+    icons::{self, PAUSE, SAVE, menu_item},
     model::{self, Operation},
     pick, shell,
 };
@@ -159,13 +159,11 @@ pub(super) fn commands(view: &MachineView, context: &ViewContext<Library>) -> St
     let starting = Operation::starting(status);
     let mut buttons: Vec<View> = Vec::new();
     let primary = match starting {
-        Some(Operation::Resume) => Some((Message::Perform(Operation::Resume), tr("CommandResume"))),
-        Some(operation) => Some((Message::Perform(operation), tr("CommandStart"))),
-        None if shows => Some((Message::Connect, tr("CommandConnect"))),
+        Some((operation, label)) => Some((Message::Perform(operation), label, can(operation))),
+        None if shows => Some((Message::Connect, tr("CommandConnect"), true)),
         None => None,
     };
-    if let Some((message, label)) = primary {
-        let enabled = starting.is_none_or(can);
+    if let Some((message, label, enabled)) = primary {
         buttons.push(
             Button::new()
                 .style(ButtonStyle::Accent)
@@ -176,25 +174,10 @@ pub(super) fn commands(view: &MachineView, context: &ViewContext<Library>) -> St
                 .into(),
         );
     }
-    let power: Vec<_> = [
-        (Operation::ShutDown, tr("CommandShutDown")),
-        (Operation::TurnOff, tr("CommandTurnOff")),
-        (Operation::Reset, tr("CommandReset")),
-    ]
-    .into_iter()
-    .filter(|(operation, _)| operation.allowed(status))
-    .map(|(operation, label)| menu_item(operation.key(), label, can(operation)))
-    .collect();
-    if !power.is_empty() {
-        buttons.push(
-            icons::button(POWER, tr("Power"))
-                .menu(Menu::new(power, context.callback(menu_command)))
-                .tooltip(tr("Power")),
-        );
-    }
+    buttons.extend(power_button(view, context.callback(Message::Perform)));
     for (operation, glyph, label) in [
-        (Operation::Save, SAVE, tr("CommandSave")),
         (Operation::Pause, PAUSE, tr("CommandPause")),
+        (Operation::Save, SAVE, tr("CommandSave")),
     ] {
         if operation.allowed(status) {
             buttons.push(

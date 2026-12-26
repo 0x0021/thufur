@@ -1,4 +1,3 @@
-//! Terms follow Hyper-V Manager, the virtual machine app Windows comes with.
 use crate::{
     agents::used_by,
     app::shared,
@@ -102,11 +101,11 @@ impl Operation {
         matches!(self, Self::Duplicate | Self::Move)
     }
 
-    /// Shutting down shows nothing: it only presses the power button, and
-    /// the guest shows what it does until it powers off.
+    /// The guest can still prompt the user after a shutdown request.
     pub fn activity(self) -> Option<&'static str> {
         Some(match self {
-            Self::Start | Self::Restore => tr("StatusStarting"),
+            Self::Start => tr("StatusStarting"),
+            Self::Restore => tr("StatusRestoring"),
             Self::Pause => tr("StatusPausing"),
             Self::Resume => tr("StatusResuming"),
             Self::Save => tr("StatusSaving"),
@@ -117,11 +116,11 @@ impl Operation {
         })
     }
 
-    pub fn starting(status: Status) -> Option<Self> {
+    pub fn starting(status: Status) -> Option<(Self, &'static str)> {
         match status {
-            Status::Stopped => Some(Self::Start),
-            Status::Saved => Some(Self::Restore),
-            Status::Paused => Some(Self::Resume),
+            Status::Stopped => Some((Self::Start, tr("CommandStart"))),
+            Status::Saved => Some((Self::Restore, tr("CommandRestore"))),
+            Status::Paused => Some((Self::Resume, tr("CommandResume"))),
             _ => None,
         }
     }
@@ -131,8 +130,8 @@ impl Operation {
             Self::Start => status == Status::Stopped,
             Self::Restore | Self::DeleteSavedState => status == Status::Saved,
             Self::Resume => status == Status::Paused,
-            Self::Pause | Self::ShutDown | Self::Reset => status == Status::Running,
-            Self::Save => matches!(status, Status::Running | Status::Paused),
+            Self::Pause | Self::Reset => status == Status::Running,
+            Self::Save | Self::ShutDown => matches!(status, Status::Running | Status::Paused),
             Self::TurnOff => status.active() && status != Status::Saving,
             Self::Delete | Self::Duplicate | Self::Move => !status.active(),
             Self::Snapshots => true,

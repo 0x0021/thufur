@@ -14,6 +14,39 @@ use crate::{
 use thufur_manager::{MachineView, desktop::now_playing::Playback, session::Status};
 use windows_reactor::*;
 
+pub fn power_button(view: &MachineView, perform: Callback<Operation>) -> Option<View> {
+    let mut items = Vec::new();
+    for (op, label) in [
+        (Operation::ShutDown, tr("CommandShutDown")),
+        (Operation::TurnOff, tr("CommandTurnOff")),
+        (Operation::Reset, tr("CommandReset")),
+    ] {
+        if !op.allowed(view.state.status) {
+            continue;
+        }
+        if op == Operation::Reset {
+            items.push(MenuItem::separator("before-reset"));
+        }
+        items.push(icons::menu_item(op.key(), label, shared().can(op, view)));
+    }
+    if items.is_empty() {
+        return None;
+    }
+    let menu = Menu::new(
+        items,
+        Callback::new(move |key: Key| {
+            if let Some(operation) = key.as_str().and_then(Operation::from_key) {
+                perform.call(operation);
+            }
+        }),
+    );
+    Some(
+        icons::button(icons::POWER, tr("Power"))
+            .menu(menu)
+            .tooltip(tr("Power")),
+    )
+}
+
 impl Console {
     fn now_playing(&self) -> Option<View> {
         let state = &self.view.as_ref()?.state;
@@ -34,60 +67,42 @@ impl Console {
         )
     }
 
-    pub(super) fn toolbar(
-        &self,
-        view: Option<&MachineView>,
-        context: &ViewContext<Self>,
-    ) -> StackPanel {
-        let can = |operation| view.is_some_and(|view| shared().can(operation, view));
-        let status = view.map(|view| view.state.status);
-        let starting = status.and_then(Operation::starting);
-        let button = |glyph: &str, label: &str, enabled: bool, message: Message| -> View {
-            icons::button(glyph, label)
-                .is_enabled(enabled)
-                .on_click(context.message(message))
-                .tooltip(label)
-        };
-        let operation = |glyph: &str, label: &str, operation: Operation| {
-            button(glyph, label, can(operation), Message::Perform(operation))
-        };
-        let start = match starting {
-            Some(Operation::Resume) => tr("CommandResume"),
-            _ => tr("CommandStart"),
-        };
-        StackPanel::new()
+    pub(super) fn toolbar(&self, context: &ViewContext<Self>) -> StackPanel {
+        let bar = StackPanel::new()
             .orientation(Orientation::Horizontal)
             .spacing(2.0)
-            .vertical_alignment(VerticalAlignment::Center)
-            .children(vec![
-                button(
-                    icons::KEYBOARD,
-                    "Ctrl+Alt+Delete",
-                    status == Some(Status::Running),
-                    Message::SecureAttention,
-                ),
-                AppBarSeparator::new().into(),
-                button(
-                    icons::PLAY,
-                    start,
-                    starting.is_some_and(can),
-                    starting.map_or(Message::Nothing, Message::Perform),
-                ),
-                operation(icons::STOP, tr("CommandTurnOff"), Operation::TurnOff),
-                operation(icons::POWER, tr("CommandShutDown"), Operation::ShutDown),
-                operation(icons::SAVE, tr("CommandSave"), Operation::Save),
-                operation(icons::PAUSE, tr("CommandPause"), Operation::Pause),
-                operation(icons::RESET, tr("CommandReset"), Operation::Reset),
-            ])
+            .vertical_alignment(VerticalAlignment::Center);
+        let Some(view) = &self.view else { return bar };
+        let mut buttons = Vec::new();
+        buttons.extend(power_button(view, context.callback(Message::Perform)));
+        let mut add = |operation, glyph: &str, label: &str| {
+            buttons.push(
+                icons::button(glyph, label)
+                    .is_enabled(shared().can(operation, view))
+                    .on_click(context.message(Message::Perform(operation)))
+                    .tooltip(label),
+            );
+        };
+        let status = view.state.status;
+        if let Some((operation, label)) = Operation::starting(status) {
+            add(operation, icons::PLAY, label);
+        } else if Operation::Pause.allowed(status) {
+            add(Operation::Pause, icons::PAUSE, tr("CommandPause"));
+        }
+        if Operation::Save.allowed(status) {
+            add(Operation::Save, icons::SAVE, tr("CommandSave"));
+        }
+        bar.children(buttons)
     }
 
-    /// The drives, the shared folders and Thufur Tools.
-    fn more(&self, view: &MachineView, context: &ViewContext<Self>) -> Option<View> {
+    fn more(&self, view: &MachineView, context: &ViewContext<Self>) -> View {
         let mut items = (self.drives.as_ref())
             .map(|drives| drives.menu(devices::changeable(view)))
             .unwrap_or_default();
         if view.machine.config.supports_guest_tools() {
-            items.push(MenuItem::separator("before-folders"));
+            if !items.is_empty() {
+                items.push(MenuItem::separator("before-folders"));
+            }
             items.push(icons::menu_item(
                 "folders",
                 tr("FileSharing"),
@@ -102,19 +117,25 @@ impl Console {
                 items.push(MenuItem::item("update-tools", tr_f("UpdateTools", &[])));
             }
         }
-        if matches!(items.first(), Some(MenuItem::Separator { .. })) {
-            items.remove(0);
+        if view.state.status == Status::Running {
+            if !items.is_empty() {
+                items.push(MenuItem::separator("before-keys"));
+            }
+            items.push(MenuItem::item(
+                "secure-attention",
+                tr("CommandSendCtrlAltDelete"),
+            ));
         }
+        let enabled = !items.is_empty();
         let menu = Menu::new(
             items,
             context.callback(|key: Key| Message::Menu(key.as_str().unwrap_or_default().to_owned())),
         );
-        self.active().then(|| {
-            icons::button(icons::MORE, tr("MoreOptions"))
-                .on_click(context.message(Message::Refresh))
-                .menu(menu)
-                .tooltip(tr("MoreOptions"))
-        })
+        icons::button(icons::MORE, tr("MoreOptions"))
+            .is_enabled(enabled)
+            .on_click(context.message(Message::Refresh))
+            .menu(menu)
+            .tooltip(tr("MoreOptions"))
     }
 
     /// The commands at the end of the bar, each keyed so that its flyout
@@ -157,7 +178,7 @@ impl Console {
                 .on_click(context.message(Message::FullScreen))
                 .tooltip(label);
             end.push(("full-screen", button));
-            end.extend(self.more(view, context).map(|more| ("more", more)));
+            end.push(("more", self.more(view, context)));
         }
         StackPanel::new()
             .orientation(Orientation::Horizontal)

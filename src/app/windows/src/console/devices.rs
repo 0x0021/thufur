@@ -66,21 +66,9 @@ impl Peripherals {
         drives.next().map(|disk| disk.device.clone())
     }
 
-    /// The hard drives by name, then a menu for each drive that takes a
-    /// disc or disk.
     pub fn menu(&self, enabled: bool) -> Vec<MenuItem> {
-        let mut items: Vec<MenuItem> = (self.disks.iter().enumerate())
-            .filter(|(_, disk)| !disk.removable)
-            .map(|(index, disk)| {
-                let name = disk.image.as_deref().map(file_name);
-                let name = name.unwrap_or_else(|| disk.device.clone());
-                MenuItem::disabled(format!("disk-{index}"), name)
-            })
-            .collect();
+        let mut items = Vec::new();
         for disk in self.removable() {
-            if !items.is_empty() {
-                items.push(MenuItem::separator(format!("before-{}", disk.device)));
-            }
             let floppy = disk.device == FLOPPY;
             let item = |action: &str, label: &str| {
                 menu_item(format!("{action}:{}", disk.device), label, enabled)
@@ -172,6 +160,7 @@ impl Console {
 
     pub(super) fn chosen(&mut self, key: &str, context: &ComponentContext<Self>) {
         match key {
+            "secure-attention" => self.secure_attention(),
             "folders" => {
                 let sharing = self.view.as_ref().map(|v| v.machine.config.sharing.clone());
                 self.question = sharing.map(Question::Folders);

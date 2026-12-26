@@ -4,13 +4,10 @@ use windows_reactor::{Button, ButtonStyle, FontIcon, Key, MenuItem};
 
 pub const COMPUTER: &str = "\u{E977}";
 pub const WARNING: &str = "\u{E7BA}";
-pub const KEYBOARD: &str = "\u{E765}";
 pub const PLAY: &str = "\u{E768}";
 pub const PAUSE: &str = "\u{E769}";
-pub const STOP: &str = "\u{E71A}";
 pub const POWER: &str = "\u{E7E8}";
 pub const SAVE: &str = "\u{E74E}";
-pub const RESET: &str = "\u{E72C}";
 pub const SESSION: &str = "\u{E770}";
 pub const DISPLAY: &str = "\u{E7F4}";
 pub const AGENT: &str = "\u{E99A}";

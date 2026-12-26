@@ -180,11 +180,17 @@
   <data name="CommandReset" xml:space="preserve">
     <value>Reset</value>
   </data>
+  <data name="CommandRestore" xml:space="preserve">
+    <value>Restore</value>
+  </data>
   <data name="CommandResume" xml:space="preserve">
     <value>Resume</value>
   </data>
   <data name="CommandSave" xml:space="preserve">
-    <value>Save</value>
+    <value>Save state</value>
+  </data>
+  <data name="CommandSendCtrlAltDelete" xml:space="preserve">
+    <value>Send Ctrl+Alt+Delete</value>
   </data>
   <data name="CommandShowLocation" xml:space="preserve">
     <value>Open file location</value>
@@ -223,13 +229,13 @@
     <value>Remove “{name}”?</value>
   </data>
   <data name="ConfirmReset" xml:space="preserve">
-    <value>If you reset the virtual machine, any unsaved data in it will be lost.</value>
+    <value>Resetting the virtual machine restarts it immediately. Any unsaved data will be lost.</value>
   </data>
   <data name="ConfirmResetTitle" xml:space="preserve">
     <value>Reset the virtual machine?</value>
   </data>
   <data name="ConfirmShutDown" xml:space="preserve">
-    <value>The operating system in the virtual machine will be asked to shut down. Programs in it might lose unsaved data.</value>
+    <value>If paused, the virtual machine will resume before the operating system is asked to shut down. Unsaved data may be lost.</value>
   </data>
   <data name="ConfirmShutDownTitle" xml:space="preserve">
     <value>Shut down the virtual machine?</value>
@@ -726,6 +732,9 @@
   <data name="StatusPausing" xml:space="preserve">
     <value>Pausing…</value>
   </data>
+  <data name="StatusRestoring" xml:space="preserve">
+    <value>Restoring…</value>
+  </data>
   <data name="StatusResuming" xml:space="preserve">
     <value>Resuming…</value>
   </data>
@@ -835,7 +844,7 @@
     <value>Memory isn’t included. Save your work in the virtual machine first.</value>
   </data>
   <data name="SnapshotNeedsNoState" xml:space="preserve">
-    <value>Start the virtual machine or delete its saved state first.</value>
+    <value>Restore or delete the saved state first.</value>
   </data>
   <data name="SnapshotNeedsShutDown" xml:space="preserve">
     <value>Shut down the virtual machine before restoring.</value>

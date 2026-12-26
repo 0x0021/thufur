@@ -180,11 +180,17 @@
   <data name="CommandReset" xml:space="preserve">
     <value>リセット</value>
   </data>
+  <data name="CommandRestore" xml:space="preserve">
+    <value>復元</value>
+  </data>
   <data name="CommandResume" xml:space="preserve">
     <value>再開</value>
   </data>
   <data name="CommandSave" xml:space="preserve">
-    <value>保存</value>
+    <value>状態を保存</value>
+  </data>
+  <data name="CommandSendCtrlAltDelete" xml:space="preserve">
+    <value>Ctrl+Alt+Delete を送信</value>
   </data>
   <data name="CommandShowLocation" xml:space="preserve">
     <value>ファイルの場所を開く</value>
@@ -223,13 +229,13 @@
     <value>「{name}」を削除しますか?</value>
   </data>
   <data name="ConfirmReset" xml:space="preserve">
-    <value>仮想マシンをリセットすると、保存されていないデータはすべて失われます。</value>
+    <value>仮想マシンは直ちに再起動します。保存されていないデータはすべて失われます。</value>
   </data>
   <data name="ConfirmResetTitle" xml:space="preserve">
     <value>仮想マシンをリセットしますか?</value>
   </data>
   <data name="ConfirmShutDown" xml:space="preserve">
-    <value>仮想マシンのオペレーティング システムにシャットダウンを要求します。保存されていないデータが失われる可能性があります。</value>
+    <value>仮想マシンが一時停止中の場合は、再開してから OS にシャットダウンを要求します。保存されていないデータが失われる可能性があります。</value>
   </data>
   <data name="ConfirmShutDownTitle" xml:space="preserve">
     <value>仮想マシンをシャットダウンしますか?</value>
@@ -726,6 +732,9 @@
   <data name="StatusPausing" xml:space="preserve">
     <value>一時停止しています…</value>
   </data>
+  <data name="StatusRestoring" xml:space="preserve">
+    <value>復元しています…</value>
+  </data>
   <data name="StatusResuming" xml:space="preserve">
     <value>再開しています…</value>
   </data>
@@ -835,7 +844,7 @@
     <value>メモリの内容は含まれません。先に仮想マシンで作業を保存してください。</value>
   </data>
   <data name="SnapshotNeedsNoState" xml:space="preserve">
-    <value>先に仮想マシンを起動するか、保存状態を削除してください。</value>
+    <value>先に保存状態を復元または削除してください。</value>
   </data>
   <data name="SnapshotNeedsShutDown" xml:space="preserve">
     <value>復元する前に仮想マシンをシャットダウンしてください。</value>

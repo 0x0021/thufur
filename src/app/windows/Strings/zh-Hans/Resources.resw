@@ -178,13 +178,19 @@
     <value>从列表中移除</value>
   </data>
   <data name="CommandReset" xml:space="preserve">
-    <value>重置</value>
+    <value>复位</value>
   </data>
-  <data name="CommandResume" xml:space="preserve">
+  <data name="CommandRestore" xml:space="preserve">
     <value>恢复</value>
   </data>
+  <data name="CommandResume" xml:space="preserve">
+    <value>继续</value>
+  </data>
   <data name="CommandSave" xml:space="preserve">
-    <value>保存</value>
+    <value>保存状态</value>
+  </data>
+  <data name="CommandSendCtrlAltDelete" xml:space="preserve">
+    <value>发送 Ctrl+Alt+Delete</value>
   </data>
   <data name="CommandShowLocation" xml:space="preserve">
     <value>打开文件所在的位置</value>
@@ -202,7 +208,7 @@
     <value>重试</value>
   </data>
   <data name="CommandTurnOff" xml:space="preserve">
-    <value>关闭</value>
+    <value>强制关闭</value>
   </data>
   <data name="ConfirmDelete" xml:space="preserve">
     <value>虚拟机及其磁盘将移到回收站。</value>
@@ -223,22 +229,22 @@
     <value>要移除“{name}”吗？</value>
   </data>
   <data name="ConfirmReset" xml:space="preserve">
-    <value>如果重置虚拟机，其中所有未保存的数据都将丢失。</value>
+    <value>复位会立即重启虚拟机，所有未保存的数据都将丢失。</value>
   </data>
   <data name="ConfirmResetTitle" xml:space="preserve">
-    <value>要重置虚拟机吗？</value>
+    <value>要复位虚拟机吗？</value>
   </data>
   <data name="ConfirmShutDown" xml:space="preserve">
-    <value>将要求虚拟机中的操作系统关机。其中的程序可能会丢失未保存的数据。</value>
+    <value>将请求虚拟机中的操作系统关机。已暂停的虚拟机会先继续运行。未保存的数据可能会丢失。</value>
   </data>
   <data name="ConfirmShutDownTitle" xml:space="preserve">
     <value>要将虚拟机关机吗？</value>
   </data>
   <data name="ConfirmTurnOff" xml:space="preserve">
-    <value>关闭虚拟机就像拔掉它的电源，其中所有未保存的数据都将丢失。</value>
+    <value>强制关闭虚拟机相当于直接断电，所有未保存的数据都将丢失。</value>
   </data>
   <data name="ConfirmTurnOffTitle" xml:space="preserve">
-    <value>要关闭虚拟机吗？</value>
+    <value>要强制关闭虚拟机吗？</value>
   </data>
   <data name="ConflictMessage" xml:space="preserve">
     <value>如果虚拟机是移到这里的，请替换不可用的那台。如果这是副本，请保留两者，副本会获得自己的标识。</value>
@@ -726,8 +732,11 @@
   <data name="StatusPausing" xml:space="preserve">
     <value>正在暂停…</value>
   </data>
-  <data name="StatusResuming" xml:space="preserve">
+  <data name="StatusRestoring" xml:space="preserve">
     <value>正在恢复…</value>
+  </data>
+  <data name="StatusResuming" xml:space="preserve">
+    <value>正在继续运行…</value>
   </data>
   <data name="StatusRunning" xml:space="preserve">
     <value>正在运行</value>
@@ -835,7 +844,7 @@
     <value>不包含内存内容。请先在虚拟机中保存工作。</value>
   </data>
   <data name="SnapshotNeedsNoState" xml:space="preserve">
-    <value>请先启动虚拟机或删除保存的状态。</value>
+    <value>请先恢复或删除保存的状态。</value>
   </data>
   <data name="SnapshotNeedsShutDown" xml:space="preserve">
     <value>还原前请先将虚拟机关机。</value>
