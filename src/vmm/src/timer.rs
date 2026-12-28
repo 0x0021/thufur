@@ -4,10 +4,10 @@
 //! first deadline, or while the clock is stopped until the clock says it
 //! moves again. Callbacks run outside the queue's lock, so a device may take
 //! its own lock in one and arm its timer again under it.
-use crate::clock::Clock;
+use crate::{clock::Clock, host::alarm::Alarm};
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Mutex},
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -26,7 +26,7 @@ struct State {
 struct Shared {
     clock: Arc<Clock>,
     state: Mutex<State>,
-    changed: Condvar,
+    changed: Alarm,
 }
 
 pub struct Queue {
@@ -39,7 +39,7 @@ impl Queue {
         let shared = Arc::new(Shared {
             clock,
             state: Mutex::default(),
-            changed: Condvar::new(),
+            changed: Alarm::new()?,
         });
         let watching = Arc::downgrade(&shared);
         shared.clock.watch(move || {
@@ -47,7 +47,7 @@ impl Queue {
                 // Under the lock, the thread either waits already or has yet
                 // to read the clock.
                 let _state = shared.state.lock().unwrap();
-                shared.changed.notify_all();
+                shared.changed.notify();
             }
         });
         let running = Arc::clone(&shared);
@@ -75,7 +75,7 @@ impl Queue {
 impl Drop for Queue {
     fn drop(&mut self) {
         self.shared.state.lock().unwrap().closed = true;
-        self.shared.changed.notify_all();
+        self.shared.changed.notify();
         if let Some(thread) = self.thread.lock().unwrap().take()
             && thread.thread().id() != thread::current().id()
         {
@@ -87,19 +87,16 @@ impl Drop for Queue {
 fn run(shared: &Shared) {
     let mut state = shared.state.lock().unwrap();
     while !state.closed {
-        let Some((&(at, id), _)) = state.armed.first_key_value() else {
-            state = shared.changed.wait(state).unwrap();
-            continue;
-        };
-        let wait = shared.clock.until_nanoseconds(at);
+        let wait = state
+            .armed
+            .keys()
+            .next()
+            .and_then(|&(at, _)| shared.clock.until_nanoseconds(at));
         if wait != Some(Duration::ZERO) {
-            state = match wait {
-                Some(wait) => shared.changed.wait_timeout(state, wait).unwrap().0,
-                None => shared.changed.wait(state).unwrap(),
-            };
+            state = shared.changed.wait(&shared.state, state, wait);
             continue;
         }
-        let callback = state.armed.remove(&(at, id)).expect("the first timer");
+        let ((_, id), callback) = state.armed.pop_first().expect("the first timer");
         state.deadlines.remove(&id);
         drop(state);
         callback();
@@ -125,7 +122,7 @@ impl Timer {
         state
             .armed
             .insert((at, self.id), Arc::clone(&self.callback));
-        self.shared.changed.notify_all();
+        self.shared.changed.notify();
     }
 
     pub fn cancel(&self) {
@@ -164,6 +161,11 @@ mod tests {
         // A deadline armed while stopped is met once the clock runs.
         timer.arm(2_000_000);
         clock.resume();
+        fires.recv_timeout(wait).unwrap();
+
+        timer.arm(u64::MAX);
+        fires.recv_timeout(Duration::from_millis(20)).unwrap_err();
+        timer.arm(clock.nanoseconds() + 1_000_000);
         fires.recv_timeout(wait).unwrap();
     }
 }
