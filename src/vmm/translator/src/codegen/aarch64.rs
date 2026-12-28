@@ -124,7 +124,7 @@ pub fn set_fpcr(value: u64) {
 pub fn counter() -> u64 {
     let value: u64;
     // SAFETY: CNTVCT_EL0 is readable at EL0 and changes nothing.
-    unsafe { std::arch::asm!("mrs {}, cntvct_el0", out(reg) value, options(nomem, nostack)) };
+    unsafe { std::arch::asm!("isb", "mrs {}, cntvct_el0", out(reg) value, options(nostack)) };
     value
 }
 
@@ -623,6 +623,8 @@ impl Asm {
     pub fn counter(&mut self, rd: Reg) {
         let last = offset_of!(Head, counter) as u32;
         self.memory(false, 3, S0, CONTEXT, last);
+        // ISB keeps the counter read after a guest lock acquisition.
+        self.emit(0xd503_3fdf);
         let again = self.label();
         self.bind(again);
         self.emit(0xd53b_e040 | r(rd));

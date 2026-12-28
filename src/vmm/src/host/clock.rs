@@ -51,16 +51,7 @@ pub fn now() -> u64 {
     mach_absolute_time()
 }
 
-#[cfg(all(not(target_os = "macos"), target_arch = "aarch64"))]
-pub fn now() -> u64 {
-    let ticks: u64;
-    // SAFETY: The host lets user space read the virtual counter. The barrier
-    // keeps the read after earlier ones.
-    unsafe { std::arch::asm!("isb", "mrs {}, cntvct_el0", out(reg) ticks) };
-    ticks
-}
-
-#[cfg(target_arch = "x86_64")]
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 pub fn now() -> u64 {
     thufur_translator::codegen::counter()
 }
