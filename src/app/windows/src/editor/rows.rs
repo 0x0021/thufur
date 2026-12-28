@@ -2,7 +2,7 @@
 //! editor. Each has a key, so that a control keeps its setting when rows
 //! above it come and go.
 use super::{Editor, Message};
-use crate::{cards, i18n::tr};
+use crate::{cards, i18n::tr, layout};
 use std::{rc::Rc, sync::Arc};
 use windows_reactor::*;
 
@@ -15,6 +15,11 @@ pub fn list(rows: Vec<Row>) -> View {
         .spacing(4.0)
         .keyed_children(rows.into_iter().map(|(key, row)| keyed(key, row)))
         .into()
+}
+
+pub fn notice(severity: InfoBarSeverity, message: impl AsRef<str>) -> Row {
+    let bar = layout::notice(severity, message).margin(Thickness::new(0.0, 0.0, 0.0, 8.0));
+    ("notice".to_owned(), bar.into())
 }
 
 pub fn hook<T: Clone + Send + Sync + 'static>(

@@ -21,18 +21,18 @@ impl Editor {
         let architecture = quick.effective_architecture();
         let architectures = quick.architectures();
         let single = architectures.len() < 2;
-        let note = if quick.guest == Guest::BlackBerry10 {
-            tr("UseCustomSetup")
+        let mut rows = Vec::new();
+        let mut description = "";
+        if editing.needs_custom_setup() {
+            rows.push(rows::notice(InfoBarSeverity::Warning, tr("UseCustomSetup")));
         } else if single {
-            emulated(architecture)
-        } else {
-            ""
-        };
-        let mut rows = vec![
+            description = emulated(architecture);
+        }
+        rows.extend([
             ("image".to_owned(), image),
             self.name(&draft.config.name, context),
-            self.guest(quick.guest, note, context),
-        ];
+            self.guest(quick.guest, description, context),
+        ]);
         if !single {
             rows.push(self.choice(
                 context,
@@ -62,8 +62,8 @@ impl Editor {
         }
         page(
             self.narrow(),
-            self.header(tr("NewVirtualMachine"), tr("QuickSetup"), context),
-            vec![rows::list(rows)],
+            self.header(context),
+            [keyed("quick", rows::list(rows))],
         )
     }
 }

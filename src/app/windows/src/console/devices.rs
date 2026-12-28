@@ -266,8 +266,10 @@ pub fn usb(view: &MachineView, failures: usize, context: &ViewContext<Console>) 
             .on_click(context.message(Message::Usb(device)));
         keyed(format!("{device}:{failures}"), choice)
     }));
-    let hint = secondary(tr("UsbDevicesHint")).text_wrapping(TextWrapping::Wrap);
-    children.push(keyed("hint", hint));
+    if !view.state.usb.is_empty() {
+        let hint = secondary(tr("UsbDevicesHint")).text_wrapping(TextWrapping::Wrap);
+        children.push(keyed("hint", hint));
+    }
     StackPanel::new()
         .spacing(8.0)
         .width(280.0)

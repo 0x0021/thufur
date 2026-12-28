@@ -228,21 +228,25 @@ fn recover<'a>(devices: &'a [UsbAccessory], finished: &[u64]) -> (bool, Vec<(&'a
     (changed, held)
 }
 
-pub fn restore(device: &UsbAccessory) -> Result<(), String> {
-    let instance = std::str::from_utf8(&device.accessory).map_err(|e| e.to_string())?;
-    {
+pub fn restore(id: u64) -> Result<(), String> {
+    let instance = {
         let mut recovery = shared().recovery.lock().unwrap();
-        if !recovery.left.contains(device) || !recovery.restoring.insert(device.id) {
+        let Some(device) = recovery.left.iter().find(|d| d.id == id) else {
+            return Ok(());
+        };
+        let instance = String::from_utf8(device.accessory.clone()).map_err(|e| e.to_string())?;
+        if !recovery.restoring.insert(id) {
             return Ok(());
         }
-    }
+        instance
+    };
     shared().notify(false);
-    let result = if in_use(instance, device.id) {
+    let result = if in_use(&instance, id) {
         Err(std::io::Error::from_raw_os_error(ERROR_BUSY as i32))
     } else {
-        usb::restore_elevated(instance)
+        usb::restore_elevated(&instance)
     };
-    let _ = CHANGES.get().unwrap().send(Some(device.id));
+    let _ = CHANGES.get().unwrap().send(Some(id));
     result.map_err(|e| e.to_string())
 }
 

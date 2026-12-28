@@ -5,7 +5,10 @@ use crate::{
     editor::{self, Editor},
     i18n::{tr, tr_f},
     icons::{self, COMPUTER, WARNING},
-    layout::{breadcrumb, command_header, enter, monospace, page, page_header, secondary},
+    layout::{
+        breadcrumb, command_header, enter, failure, filled_page, notice, page, page_header,
+        secondary,
+    },
     logs::{self, Logs},
     model::{self, Operation},
     snapshots::{self, Snapshots},
@@ -25,9 +28,28 @@ impl Library {
         let settings = NavigationViewItem::new()
             .tag(SETTINGS)
             .icon(Icon::symbol(Symbol::Setting))
-            .content(tr("Settings"))
             .is_selected(self.selected == Some(Item::Settings))
             .selects_on_invoked(true);
+        let count = shared().recovery.lock().unwrap().left.len();
+        let settings = if count == 0 {
+            settings.content(tr("Settings")).into()
+        } else {
+            let label = StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(8.0)
+                .children((
+                    TextBlock::new()
+                        .text(tr("Settings"))
+                        .vertical_alignment(VerticalAlignment::Center),
+                    InfoBadge::new()
+                        .value(count as i32)
+                        .vertical_alignment(VerticalAlignment::Center),
+                ));
+            settings
+                .content(label)
+                .automation_name(format!("{} · {} ({count})", tr("Settings"), tr("UsbLeft")))
+                .tooltip(tr("UsbLeft"))
+        };
         let new = NavigationViewItem::new()
             .tag(NEW)
             .icon(Icon::symbol(Symbol::Add))
@@ -35,30 +57,38 @@ impl Library {
             .is_selected(self.selected == Some(Item::New))
             .selects_on_invoked(true)
             .tooltip(format!("{} (Ctrl+N)", tr("CommandNew")));
-        let mut key = self.selected.as_ref().map_or_else(String::new, tag);
-        if self.is_within() {
-            key.push_str(":within");
-        }
-        let navigation = NavigationView::new()
-            .pane_display_mode(NavigationViewPaneDisplayMode::Auto)
-            .is_pane_toggle_button_visible(false)
-            .is_back_button_visible(NavigationViewBackButtonVisible::Collapsed)
-            .is_settings_visible(false)
-            .always_show_header(false)
-            .open_pane_length(280.0)
-            .on_is_pane_open_changed(context.callback(Message::PaneOpen))
-            .on_display_mode_changed(context.callback(Message::DisplayMode))
-            .keyed_menu_items(self.navigation_items(context))
-            .footer_menu_items((new, settings))
-            .on_selected_tag_changed(
-                context.callback(|tag: Option<Rc<str>>| {
+        let item = self.selected.as_ref().map_or_else(String::new, tag);
+        let (key, depth) = match self.detail {
+            Some(Detail::About) => ("about".into(), 1),
+            Some(Detail::PrivacyPolicy) => ("privacy".into(), 2),
+            Some(Detail::Licenses(_)) => ("licenses".into(), 2),
+            Some(Detail::Logs) => ("logs".into(), 1),
+            Some(Detail::Snapshots) => ("snapshots".into(), 1),
+            None => match self.open_editor() {
+                Some((_, (_, kept))) => (kept.key(), 1),
+                None => ("root".into(), 0),
+            },
+        };
+        let page = enter(key, depth, self.page(context));
+        let content = Grid::new()
+            .children_transitions([ThemeTransition::Entrance])
+            .keyed_children([keyed(item, page)]);
+        let navigation =
+            NavigationView::new()
+                .pane_display_mode(NavigationViewPaneDisplayMode::Auto)
+                .is_pane_toggle_button_visible(false)
+                .is_back_button_visible(NavigationViewBackButtonVisible::Collapsed)
+                .is_settings_visible(false)
+                .always_show_header(false)
+                .open_pane_length(280.0)
+                .on_is_pane_open_changed(context.callback(Message::PaneOpen))
+                .on_display_mode_changed(context.callback(Message::DisplayMode))
+                .keyed_menu_items(self.navigation_items(context))
+                .footer_menu_items((new, settings))
+                .on_selected_tag_changed(context.callback(|tag: Option<Rc<str>>| {
                     Message::Select(tag.map(|tag| tag.to_string()))
-                }),
-            )
-            .content(
-                Grid::new()
-                    .keyed_children([keyed(key, enter(Some(self.entrance), self.page(context)))]),
-            );
+                }))
+                .content(content);
         if self.pane_toggled {
             navigation.is_pane_open(self.pane_open)
         } else {
@@ -112,7 +142,7 @@ impl Library {
             .collect()
     }
 
-    pub fn page(&self, context: &ViewContext<Self>) -> View {
+    fn page(&self, context: &ViewContext<Self>) -> View {
         if let Some(detail) = &self.detail {
             return self.detail_page(detail, context);
         }
@@ -152,23 +182,15 @@ impl Library {
                     .on_click(context.message(Message::Show))
                     .into(),
             );
+            let warning = notice(InfoBarSeverity::Warning, &package.error).title(tr("Unavailable"));
+            let actions = StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(8.0)
+                .children(buttons);
             return page(
                 self.narrow(),
-                page_header(&package_name(package)),
-                vec![
-                    InfoBar::new()
-                        .title(tr("Unavailable"))
-                        .message(&package.error)
-                        .severity(InfoBarSeverity::Warning)
-                        .is_closable(false)
-                        .is_open(true)
-                        .into(),
-                    StackPanel::new()
-                        .orientation(Orientation::Horizontal)
-                        .spacing(8.0)
-                        .children(buttons)
-                        .into(),
-                ],
+                page_header(self.narrow(), &package_name(package)),
+                [keyed("unavailable", warning), keyed("actions", actions)],
             );
         }
         self.new_page(context)
@@ -176,7 +198,7 @@ impl Library {
 
     fn detail_page(&self, detail: &Detail, context: &ViewContext<Self>) -> View {
         let narrow = self.narrow();
-        let back = context.message(Message::Back);
+        let back = context.message(Message::Navigate(None));
         let (title, text) = match detail {
             Detail::Snapshots => {
                 let Some(view) = self.selected_machine() else {
@@ -200,15 +222,18 @@ impl Library {
                     on_back: back,
                 });
             }
-            Detail::Licenses(text) => (tr("Licenses"), monospace(text)),
-            Detail::PrivacyPolicy => {
-                let text = include_str!("../../../PrivacyPolicy.txt");
-                (tr("PrivacyPolicy"), TextBlock::new().text(text))
-            }
+            Detail::About => return self.about_page(context),
+            Detail::Licenses(text) => (tr("Licenses"), text.as_ref()),
+            Detail::PrivacyPolicy => (
+                tr("PrivacyPolicy"),
+                include_str!("../../../PrivacyPolicy.txt"),
+            ),
         };
-        let text = (text.text_wrapping(TextWrapping::Wrap)).is_text_selection_enabled(true);
-        let header = breadcrumb(narrow, tr("Settings"), title, back);
-        page(narrow, header, vec![text.into()])
+        let reader = RichEditBox::new().is_read_only(true).text(text);
+        let about = context.message(Message::Navigate(Some(Detail::About)));
+        let parents = [(tr("Settings"), back), (tr("AppName"), about)];
+        let header = breadcrumb(narrow, parents, title);
+        filled_page(narrow, header, reader)
     }
 
     /// The ways to add a machine.
@@ -231,44 +256,39 @@ impl Library {
                 .on_click(context.message(Message::Open))
                 .tooltip(format!("{} (Ctrl+O)", tr("OpenTitle"))),
         );
-        let mut children = usb_left(context);
-        children.push(StackPanel::new().spacing(4.0).children(links).into());
+        let links = StackPanel::new().spacing(4.0).children(links);
         page(
             self.narrow(),
-            page_header(tr("NewVirtualMachine")),
-            children,
+            page_header(self.narrow(), tr("NewVirtualMachine")),
+            [keyed("links", links)],
         )
     }
 
     fn machine_page(&self, view: &MachineView, context: &ViewContext<Self>) -> View {
         let config = &view.machine.config;
         let id = config.id;
-        let failure = shared().failure(view);
         let title = StackPanel::new().children((
-            page_header(&config.name),
+            page_header(self.narrow(), &config.name),
             secondary(&model::state(view)).font_size(14.0),
         ));
         let header = command_header(self.narrow(), title, commands(view, context));
-        let mut children = vec![
-            InfoBar::new()
-                .title(tr("ErrorTitle"))
-                .message(failure.as_deref().unwrap_or_default())
-                .severity(InfoBarSeverity::Error)
-                .is_open(failure.is_some())
-                .on_closed(context.message(Message::Dismiss(id)))
-                .into(),
-            InfoBar::new()
-                .title(tr("ObstacleTitle"))
-                .message(view.obstacle.map_or_else(String::new, model::obstacle))
-                .severity(InfoBarSeverity::Warning)
-                .is_closable(false)
-                .is_open(view.obstacle.is_some())
-                .into(),
-        ];
-        children.extend(usb_left(context));
-        children.extend(self.copy_view(view, context));
-        children.extend(self.still_view(view.state.status));
-        children.push(StackPanel::new().spacing(4.0).children(groups(view)).into());
+        let mut children = Vec::new();
+        if let Some(obstacle) = view.obstacle {
+            let bar = notice(InfoBarSeverity::Warning, model::obstacle(obstacle))
+                .title(tr("ObstacleTitle"));
+            children.push(keyed("obstacle", bar));
+        }
+        if let Some(error) = shared().failure(view) {
+            let bar = failure(error, context.message(Message::Dismiss(id)));
+            children.push(keyed("failure", bar));
+        }
+        if let Some(copy) = self.copy_view(view, context) {
+            children.push(keyed("copy", copy));
+        }
+        if let Some(still) = self.still_view(view.state.status) {
+            children.push(keyed("still", still));
+        }
+        children.push(keyed("groups", cards::list(groups(view))));
         page(self.narrow(), header, children)
     }
 
@@ -295,33 +315,10 @@ impl Library {
             Grid::new()
                 .columns([GridLength::STAR, GridLength::Auto])
                 .column_spacing(16.0)
-                .margin(Thickness::new(0.0, 0.0, 0.0, 8.0))
                 .children((text, cancel))
                 .into(),
         )
     }
-}
-
-/// The devices that no machine gave back to this PC.
-fn usb_left(context: &ViewContext<Library>) -> Vec<View> {
-    let recovery = shared().recovery.lock().unwrap();
-    let views = recovery.left.iter().flat_map(|device| {
-        [
-            InfoBar::new()
-                .title(tr_f("UsbLeft", &[("name", &device.name)]))
-                .message(tr("UsbLeftDescription"))
-                .severity(InfoBarSeverity::Warning)
-                .is_closable(false)
-                .is_open(true)
-                .into(),
-            Button::new()
-                .content(tr("UsbRestore"))
-                .is_enabled(!recovery.restoring.contains(&device.id))
-                .on_click(context.message(Message::RestoreUsb(device.clone())))
-                .into(),
-        ]
-    });
-    views.collect()
 }
 
 pub(super) fn tag(item: &Item) -> String {
@@ -370,7 +367,7 @@ fn status_dot(view: &MachineView) -> Option<Ellipse> {
     )
 }
 
-fn groups(view: &MachineView) -> Vec<View> {
+fn groups(view: &MachineView) -> Vec<KeyedView> {
     let config = &view.machine.config;
     let state = &view.state;
     let mut groups = Vec::new();
@@ -380,6 +377,7 @@ fn groups(view: &MachineView) -> Vec<View> {
             .map(|tools| format!("Thufur Tools {}", tools.version))
             .or(vmware.and_then(|tools| tools.description.clone()));
         groups.extend(group(
+            "session",
             icons::SESSION,
             tr("Session"),
             [
@@ -400,6 +398,7 @@ fn groups(view: &MachineView) -> Vec<View> {
     }
     let hardware = &config.hardware;
     groups.extend(group(
+        "hardware",
         icons::PROCESSOR,
         tr("Hardware"),
         [
@@ -434,16 +433,19 @@ fn groups(view: &MachineView) -> Vec<View> {
         (title, Some(medium.name().to_owned()))
     });
     groups.extend(group(
+        "storage",
         icons::STORAGE,
         tr("Storage"),
         std::iter::once((tr("FactLocation"), Some(location))).chain(media),
     ));
     groups.extend(group(
+        "usb",
         icons::USB,
         tr("UsbDevices"),
         (state.usb.iter()).map(|device| (device.name.as_str(), Some(String::new()))),
     ));
     groups.extend(group(
+        "ports",
         icons::NETWORK,
         tr("Ports"),
         state.ports.iter().map(|port| {
@@ -462,10 +464,11 @@ fn groups(view: &MachineView) -> Vec<View> {
 }
 
 fn group<S: AsRef<str>>(
+    key: &str,
     icon: &str,
     title: &str,
     rows: impl IntoIterator<Item = (S, Option<String>)>,
-) -> Option<View> {
+) -> Option<KeyedView> {
     let rows: Vec<_> = (rows.into_iter())
         .filter_map(|(label, value)| Some((label, value?)))
         .collect();
@@ -518,15 +521,40 @@ fn group<S: AsRef<str>>(
                 .grid_column(1)
                 .vertical_alignment(VerticalAlignment::Center),
         ));
-    Some(
-        Expander::new()
-            .is_expanded(true)
+    Some(component::<Group>(key, (header, grid)).keyed())
+}
+
+struct Group {
+    expanded: bool,
+}
+
+impl Component for Group {
+    type Input = (Grid, Grid);
+    type Message = bool;
+
+    fn create(_: &Self::Input, _: &ComponentContext<Self>) -> Self {
+        Self { expanded: true }
+    }
+
+    fn update(&mut self, expanded: bool, _: &ComponentContext<Self>) {
+        self.expanded = expanded;
+    }
+
+    fn view(&self, (header, grid): &Self::Input, context: &mut ViewContext<Self>) -> View {
+        let group = Expander::new()
+            .is_expanded(self.expanded)
+            .on_is_expanded_changed(context.forward())
             .horizontal_alignment(HorizontalAlignment::Stretch)
             .horizontal_content_alignment(HorizontalAlignment::Stretch)
-            .header(header)
-            .content(grid)
-            .into(),
-    )
+            .header(header.clone())
+            .content(grid.clone());
+        // Keep text from showing through the next card as it moves.
+        Border::new()
+            .background(ThemeBrush::SolidBackground)
+            .corner_radius(CornerRadius::uniform(4.0))
+            .content(group)
+            .into()
+    }
 }
 
 pub(super) fn package_name(package: &UnavailableMachine) -> String {

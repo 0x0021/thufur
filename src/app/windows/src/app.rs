@@ -224,10 +224,14 @@ impl Shared {
         self.runs.lock().unwrap().operations.get(&id).copied()
     }
 
-    pub fn failure(&self, view: &MachineView) -> Option<String> {
+    pub fn failure(&self, view: &MachineView) -> Option<(String, bool)> {
         let id = view.machine.config.id;
-        let error = self.runs.lock().unwrap().errors.get(&id).cloned();
-        (error.or_else(|| view.state.error.clone())).or_else(|| view.state.display_error.clone())
+        if let Some(error) = self.runs.lock().unwrap().errors.get(&id) {
+            return Some((error.clone(), true));
+        }
+        let state = &view.state;
+        let error = state.error.as_ref().or(state.display_error.as_ref())?;
+        Some((error.clone(), false))
     }
 
     pub fn dismiss(&self, id: Uuid) {

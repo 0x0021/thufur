@@ -338,9 +338,8 @@ impl Component for Logs {
         ));
         let title = breadcrumb(
             input.narrow,
-            &input.parent,
+            [(input.parent.as_str(), input.on_back.clone())],
             tr("Logs"),
-            input.on_back.clone(),
         );
         let header = command_header(input.narrow, title, commands);
         filled_page(input.narrow, header, content)

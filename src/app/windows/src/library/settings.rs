@@ -5,7 +5,7 @@ use crate::{
     cards::{self, card, section, switch},
     i18n::{tr, tr_f},
     icons,
-    layout::{page, page_header},
+    layout::{breadcrumb, page, page_header},
     shell,
 };
 use thufur_mcp::access::Access;
@@ -19,38 +19,54 @@ impl Library {
         let settings = shared().settings.lock().unwrap();
         let (physical, access) = (settings.physical_resolution(), settings.agent_access());
         drop(settings);
-        let mut cards = vec![
-            section(tr("Display"), true),
-            card(
-                self.narrow(),
-                icons::DISPLAY,
-                tr("UsePhysicalResolution"),
-                tr("UsePhysicalResolutionDescription"),
-                switch()
-                    .automation_name(tr("UsePhysicalResolution"))
-                    .is_on(physical)
-                    .on_toggled(context.callback(Message::PhysicalResolution)),
-            ),
-            section(tr("ModelContextProtocol"), false),
-            card(
-                self.narrow(),
-                icons::AGENT,
-                tr("AllowExternalAgents"),
-                &tr_f("AllowExternalAgentsDescription", &[]),
-                ComboBox::new()
-                    .automation_name(tr("AllowExternalAgents"))
-                    .items_source([
-                        tr("AccessAlways").to_owned(),
-                        tr_f("AccessWhileOpen", &[]),
-                        tr("AccessNever").to_owned(),
-                    ])
-                    .selected_index(ACCESS.iter().position(|choice| *choice == access))
-                    .on_selection_changed(context.callback(Message::AgentAccess)),
-            ),
-        ];
+        let narrow = self.narrow();
+        let mut cards = Vec::new();
+        let recovery = shared().recovery.lock().unwrap();
+        if !recovery.left.is_empty() {
+            cards.push(keyed("usb-left", section(tr("UsbLeft"), true)));
+        }
+        for device in &recovery.left {
+            let restore = Button::new()
+                .content(tr("UsbRestore"))
+                .automation_name(format!("{} {}", tr("UsbRestore"), device.name))
+                .is_enabled(!recovery.restoring.contains(&device.id))
+                .on_click(context.message(Message::RestoreUsb(device.id)));
+            let row = card(narrow, icons::USB, &device.name, "", restore);
+            cards.push(keyed(format!("usb:{}", device.id), row));
+        }
+        drop(recovery);
+        cards.push(keyed("display", section(tr("Display"), cards.is_empty())));
+        let resolution = card(
+            narrow,
+            icons::DISPLAY,
+            tr("UsePhysicalResolution"),
+            tr("UsePhysicalResolutionDescription"),
+            switch()
+                .automation_name(tr("UsePhysicalResolution"))
+                .is_on(physical)
+                .on_toggled(context.callback(Message::PhysicalResolution)),
+        );
+        cards.push(keyed("physical-resolution", resolution));
+        cards.push(keyed("mcp", section(tr("ModelContextProtocol"), false)));
+        let agents = card(
+            narrow,
+            icons::AGENT,
+            tr("AllowExternalAgents"),
+            &tr_f("AllowExternalAgentsDescription", &[]),
+            ComboBox::new()
+                .automation_name(tr("AllowExternalAgents"))
+                .items_source([
+                    tr("AccessAlways").to_owned(),
+                    tr_f("AccessWhileOpen", &[]),
+                    tr("AccessNever").to_owned(),
+                ])
+                .selected_index(ACCESS.iter().position(|choice| *choice == access))
+                .on_selection_changed(context.callback(Message::AgentAccess)),
+        );
+        cards.push(keyed("agent-access", agents));
         if access != Access::Never {
-            cards.push(card(
-                self.narrow(),
+            let connect = card(
+                narrow,
                 icons::LINK,
                 tr("ConnectAgent"),
                 tr("ConnectAgentDescription"),
@@ -58,64 +74,63 @@ impl Library {
                     .content(tr("Copy"))
                     .automation_name(tr("ConnectAgent"))
                     .on_click(context.message(Message::CopyPrompt)),
-            ));
+            );
+            cards.push(keyed("connect-agent", connect));
         }
         let connected = shared().agent_status().connected;
         if !connected.is_empty() {
-            cards.push(section(tr("ConnectedAgents"), false));
+            cards.push(keyed(
+                "connected-agents",
+                section(tr("ConnectedAgents"), false),
+            ));
         }
         for agent in connected {
             let machines: Vec<String> = (agent.machines.iter())
                 .filter_map(|&id| self.machine(id))
                 .map(|view| view.machine.config.name.clone())
                 .collect();
-            cards.push(card(
-                self.narrow(),
+            let row = card(
+                narrow,
                 icons::AGENT,
                 &agents::name(agent.name.as_deref()),
                 &machines.join(", "),
                 Button::new()
                     .content(tr("Disconnect"))
                     .on_click(context.message(Message::Disconnect(agent.id))),
-            ));
-        }
-        cards.push(section(tr("About"), false));
-        let version = tr_f("VersionValue", &[("version", env!("CARGO_PKG_VERSION"))]);
-        for (icon, title, description, address) in [
-            (
-                icons::INFO,
-                tr("AppName"),
-                version.as_str(),
-                "https://thufur.zhs.moe",
-            ),
-            (icons::PERSON, tr("Author"), "Akarin", "https://zhs.moe"),
-        ] {
-            let website = (HyperlinkButton::new().content(tr("Website")))
-                .automation_name(format!("{title} {}", tr("Website")))
-                .navigate_uri(address)
-                .expect("the address is valid");
-            cards.push(card(self.narrow(), icon, title, description, website));
-        }
-        for (icon, title, message) in [
-            (
-                icons::PRIVACY,
-                tr("PrivacyPolicy"),
-                Message::Detail(Detail::PrivacyPolicy),
-            ),
-            (icons::LICENSE, tr("Licenses"), Message::Licenses),
-            (icons::LOGS, tr("Logs"), Message::Detail(Detail::Logs)),
-        ] {
-            cards.push(
-                cards::link(icon, title, "")
-                    .on_click(context.message(message))
-                    .into(),
             );
+            cards.push(keyed(format!("agent:{}", agent.id), row));
         }
+        cards.push(keyed("about", section(tr("About"), false)));
+        let version = tr_f("VersionValue", &[("version", env!("CARGO_PKG_VERSION"))]);
+        let about = cards::app_link(tr("AppName"), &version)
+            .on_click(context.message(Message::Navigate(Some(Detail::About))));
+        cards.push(keyed("about-app", about));
+        let logs = cards::link(icons::LOGS, tr("Logs"), "")
+            .on_click(context.message(Message::Navigate(Some(Detail::Logs))));
+        cards.push(keyed("logs", logs));
         page(
-            self.narrow(),
-            page_header(tr("Settings")),
-            vec![StackPanel::new().spacing(4.0).children(cards).into()],
+            narrow,
+            page_header(narrow, tr("Settings")),
+            [keyed("settings", cards::list(cards))],
         )
+    }
+
+    pub(super) fn about_page(&self, context: &ViewContext<Self>) -> View {
+        let narrow = self.narrow();
+        let header = breadcrumb(
+            narrow,
+            [(tr("Settings"), context.message(Message::Navigate(None)))],
+            tr("AppName"),
+        );
+        let cards = StackPanel::new().spacing(4.0).children((
+            cards::website(icons::PERSON, tr("Author"), "Akarin", "https://zhs.moe"),
+            cards::website(icons::LINK, tr("Website"), "", "https://thufur.zhs.moe"),
+            cards::link(icons::PRIVACY, tr("PrivacyPolicy"), "")
+                .on_click(context.message(Message::Navigate(Some(Detail::PrivacyPolicy)))),
+            cards::link(icons::LICENSE, tr("Licenses"), "")
+                .on_click(context.message(Message::Licenses)),
+        ));
+        page(narrow, header, [keyed("about", cards)])
     }
 }
 

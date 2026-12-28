@@ -4,8 +4,7 @@ use crate::{
     clipboard,
     editor::{Kept, Subject, storage::inspect},
     i18n::tr,
-    layout::{self, Entrance},
-    media,
+    layout, media,
     model::Operation,
     notifications,
     settings::Settings,
@@ -20,8 +19,7 @@ use std::{
     time::Duration,
 };
 use thufur_manager::{
-    Library as Listing, MachineView, UnavailableMachine, UsbAccessory,
-    storage::images::MediaSelection,
+    Library as Listing, MachineView, UnavailableMachine, storage::images::MediaSelection,
 };
 use uuid::Uuid;
 use windows_reactor::*;
@@ -72,9 +70,8 @@ pub enum Message {
     Edit,
     /// The editor of this item saved or was cancelled.
     Closed(Item),
-    Detail(Detail),
+    Navigate(Option<Detail>),
     Licenses,
-    Back,
     Show,
     MoveTo,
     MoveInto(Uuid, Option<PathBuf>),
@@ -96,7 +93,7 @@ pub enum Message {
     Confirmed(ContentDialogResult),
     AlertClosed,
     Dismiss(Uuid),
-    RestoreUsb(UsbAccessory),
+    RestoreUsb(u64),
     ExitRequested,
     ExitClosed(ContentDialogResult),
     Exited(Result<(), String>),
@@ -125,6 +122,7 @@ pub enum Message {
 pub enum Detail {
     Snapshots,
     Logs,
+    About,
     Licenses(Arc<str>),
     PrivacyPolicy,
 }
@@ -133,7 +131,6 @@ pub struct Library {
     listing: Listing,
     selected: Option<Item>,
     detail: Option<Detail>,
-    entrance: Entrance,
     logs_search: ElementRef<AutoSuggestBox>,
     selecting: Option<ComponentTimer>,
     still: Still,
@@ -217,7 +214,6 @@ impl Library {
     }
 
     fn edit(&mut self, item: Item, subject: Subject) {
-        self.entrance = Entrance::Right;
         self.editors.insert(item, (subject, Kept::default()));
     }
 
@@ -232,7 +228,6 @@ impl Library {
             }
             self.selected = Some(item);
             self.detail = None;
-            self.entrance = Entrance::Below;
             self.follow_still(context);
         }
     }
@@ -370,7 +365,6 @@ impl Component for Library {
             listing: shared().manager.library(),
             selected: None,
             detail: None,
-            entrance: Entrance::Below,
             logs_search: ElementRef::default(),
             selecting: None,
             still: Still::None,
@@ -441,23 +435,13 @@ impl Component for Library {
             }
             Message::Closed(item) => {
                 self.editors.remove(&item);
-                self.entrance = Entrance::Left;
             }
             Message::Open => self.open(context),
-            Message::Detail(detail) => {
-                self.detail = Some(detail);
-                self.entrance = Entrance::Right;
-            }
+            Message::Navigate(detail) => self.detail = detail,
             Message::Licenses => match std::fs::read_to_string(&shared().notices) {
-                Ok(text) => {
-                    self.update(Message::Detail(Detail::Licenses(text.into())), context);
-                }
+                Ok(text) => self.detail = Some(Detail::Licenses(text.into())),
                 Err(error) => self.alert = Some(error.to_string()),
             },
-            Message::Back => {
-                self.detail = None;
-                self.entrance = Entrance::Left;
-            }
             Message::MoveTo => self.choose_destination(context),
             Message::MoveInto(id, destination) => {
                 if destination.is_some() {
@@ -559,9 +543,8 @@ impl Component for Library {
             }
             Message::AlertClosed => self.alert = None,
             Message::Dismiss(id) => shared().dismiss(id),
-            Message::RestoreUsb(device) => {
-                let _ =
-                    context.spawn_background(move |_| Message::Done(crate::usb::restore(&device)));
+            Message::RestoreUsb(id) => {
+                let _ = context.spawn_background(move |_| Message::Done(crate::usb::restore(id)));
             }
             Message::ExitRequested => self.asking_exit = !self.exiting,
             Message::ExitClosed(result) => self.exit(result, context),
@@ -599,9 +582,12 @@ impl Component for Library {
                 _ => Message::Nothing,
             }))
             .content(Grid::new().children((self.navigation(context), self.dialogs(context))));
-        let back = match &self.selected {
-            Some(item) if self.detail.is_none() => Message::Closed(item.clone()),
-            _ => Message::Back,
+        let back = match (&self.selected, &self.detail) {
+            (Some(item), None) => Message::Closed(item.clone()),
+            (_, Some(Detail::PrivacyPolicy | Detail::Licenses(_))) => {
+                Message::Navigate(Some(Detail::About))
+            }
+            _ => Message::Navigate(None),
         };
         let title_bar = layout::title_bar(context, tr("AppName").to_owned())
             .preferred_height(WindowTitleBarHeight::Tall)

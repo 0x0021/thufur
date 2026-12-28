@@ -163,7 +163,7 @@ impl Console {
                 } else {
                     tr("SeamlessMode")
                 };
-                let button = icons::button(icons::SEAMLESS, label)
+                let button = icons::button(icons::OPEN_IN_NEW_WINDOW, label)
                     .on_click(context.message(Message::Seamless))
                     .tooltip(label);
                 end.push(("seamless", button));

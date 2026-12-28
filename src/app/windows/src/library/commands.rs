@@ -242,9 +242,9 @@ pub(super) fn commands(view: &MachineView, context: &ViewContext<Library>) -> St
 fn menu_command(key: Key) -> Message {
     match key.as_str() {
         Some(CONNECT) => Message::Connect,
-        Some(SNAPSHOTS) => Message::Detail(Detail::Snapshots),
+        Some(SNAPSHOTS) => Message::Navigate(Some(Detail::Snapshots)),
         Some(SHOW) => Message::Show,
-        Some(LOGS) => Message::Detail(Detail::Logs),
+        Some(LOGS) => Message::Navigate(Some(Detail::Logs)),
         Some(DUPLICATE) => Message::Perform(Operation::Duplicate),
         Some(MOVE) => Message::MoveTo,
         Some(MOVE_TO_LIBRARY) => Message::Perform(Operation::Move),

@@ -775,16 +775,13 @@
     <value>USB devices</value>
   </data>
   <data name="UsbDevicesHint" xml:space="preserve">
-    <value>Windows may ask for permission to give a device to a virtual machine. To use the device on this PC again, clear its check box.</value>
+    <value>Uncheck a device to use it on this PC again.</value>
   </data>
   <data name="UsbLeft" xml:space="preserve">
-    <value>“{name}” is unavailable to this PC</value>
-  </data>
-  <data name="UsbLeftDescription" xml:space="preserve">
-    <value>A virtual machine ended without giving the device back.</value>
+    <value>USB devices awaiting restoration</value>
   </data>
   <data name="UsbRestore" xml:space="preserve">
-    <value>Restore device</value>
+    <value>Restore to this PC</value>
   </data>
   <data name="UseCustomSetup" xml:space="preserve">
     <value>Use custom setup to create a virtual machine for this operating system.</value>

@@ -12,7 +12,7 @@ pub mod storage;
 use crate::{
     app::{identity, shared},
     i18n::tr,
-    layout::{Entrance, breadcrumb, enter, page, page_side},
+    layout::{breadcrumb, enter, page, page_side, sliding},
     model, sharing,
 };
 use dialogs::Question;
@@ -51,6 +51,13 @@ pub struct Input {
 /// What the editor holds while the library shows another page.
 #[derive(Clone, Default)]
 pub struct Kept(Rc<RefCell<Option<Box<Editing>>>>);
+
+impl Kept {
+    // A quick return reuses the live editor, but reopening after Cancel starts a new one.
+    pub fn key(&self) -> Key {
+        Key::from(Rc::as_ptr(&self.0) as usize)
+    }
+}
 
 impl PartialEq for Kept {
     fn eq(&self, other: &Self) -> bool {
@@ -112,7 +119,6 @@ impl Section {
 
 struct Editing {
     section: Section,
-    entrance: Option<Entrance>,
     presets: Presets,
     draft: Draft,
     /// Quick Setup's choices, which make the draft anew.
@@ -262,32 +268,27 @@ impl Editor {
             Section::Network => self.network(editing, context),
             Section::Integration => self.integration(editing, context),
         };
-        let header = if let Subject::Machine(id) = self.input.subject {
-            let view = shared().view(id);
-            let name = view.map_or_else(String::new, |view| view.machine.config.name);
-            self.header(&name, tr("Settings"), context)
-        } else {
-            self.header(tr("NewVirtualMachine"), tr("CustomSetup"), context)
-        };
-        let rows = enter(editing.entrance, rows::list(rows));
+        let body = sliding(rows::list(rows));
+        let rows = enter(editing.section.title(), editing.section as usize, body);
         page(
             self.narrow(),
-            StackPanel::new().children((header, bar)),
-            vec![
-                Grid::new()
-                    .keyed_children([keyed(editing.section.title(), rows)])
-                    .into(),
-            ],
+            StackPanel::new().children((self.header(context), bar)),
+            [keyed("section", rows)],
         )
     }
 
-    fn header(&self, parent: &str, title: &str, context: &ViewContext<Self>) -> View {
-        breadcrumb(
-            self.narrow(),
-            parent,
-            title,
-            context.message(Message::Cancel),
-        )
+    fn header(&self, context: &ViewContext<Self>) -> View {
+        let back = context.message(Message::Cancel);
+        let title = match self.input.subject {
+            Subject::Machine(id) => {
+                let view = shared().view(id);
+                let name = view.map_or_else(String::new, |view| view.machine.config.name);
+                return breadcrumb(self.narrow(), [(name.as_str(), back)], tr("Settings"));
+            }
+            Subject::Quick(..) => tr("QuickSetup"),
+            Subject::Custom => tr("CustomSetup"),
+        };
+        breadcrumb(self.narrow(), [(tr("NewVirtualMachine"), back)], title)
     }
 
     /// The buttons that save or leave, with the copy's progress beside them.
@@ -349,10 +350,13 @@ impl Editor {
 }
 
 impl Editing {
+    fn needs_custom_setup(&self) -> bool {
+        self.quick.is_some() && self.draft.config.guest.kind == Guest::BlackBerry10
+    }
+
     fn can_save(&self) -> bool {
         let guest = self.draft.config.guest.kind;
-        (self.quick.is_none() || guest != Guest::BlackBerry10)
-            && self.draft.can_save(self.presets.get(guest))
+        !self.needs_custom_setup() && self.draft.can_save(self.presets.get(guest))
     }
 }
 
@@ -400,7 +404,6 @@ impl Component for Editor {
                 draft.account = Account::new(user);
                 self.editing = Some(Box::new(Editing {
                     section: Section::General,
-                    entrance: None,
                     presets,
                     draft,
                     quick,
@@ -416,12 +419,6 @@ impl Component for Editor {
             }
             Message::Section(section) => {
                 if let (Some(editing), Some(section)) = (self.editing(), section) {
-                    let ahead = section as usize > editing.section as usize;
-                    editing.entrance = Some(if ahead {
-                        Entrance::Right
-                    } else {
-                        Entrance::Left
-                    });
                     editing.section = section;
                 }
             }
@@ -448,7 +445,7 @@ impl Component for Editor {
 
     fn view(&self, _input: &Input, context: &mut ViewContext<Self>) -> View {
         let body = match &self.editing {
-            None => Border::new().into(),
+            None => page(self.narrow(), self.header(context), []),
             Some(editing) if editing.quick.is_some() => self.quick_page(editing, context),
             Some(editing) => self.sections(editing, context),
         };

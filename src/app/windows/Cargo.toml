@@ -34,6 +34,7 @@ windows = { version = "0.62", default-features = false, features = [
     "Globalization",
     "Media",
     "Storage_Streams",
+    "System",
     "UI_Notifications",
     "Win32_Foundation",
     "Win32_Graphics_Direct2D_Common",

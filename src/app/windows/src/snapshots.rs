@@ -3,7 +3,7 @@
 use crate::{
     app::{Pending, Watch, shared},
     cards::card_border,
-    dialog::{destructive, paragraph},
+    dialog::destructive,
     i18n::{tr, tr_f},
     icons::{self, menu_item},
     layout::{breadcrumb, centered_page, command_header, page, secondary},
@@ -198,29 +198,33 @@ impl Snapshots {
         .into()
     }
 
-    fn dialog(&self, context: &ViewContext<Self>) -> ContentDialog {
+    fn dialog(&self, running: bool, context: &ViewContext<Self>) -> ContentDialog {
         let dialog = match &self.question {
             None => ContentDialog::new(),
             Some(Question::Name { id, name }) => {
-                let running =
-                    (shared().view(self.machine)).is_some_and(|view| view.state.status.active());
                 let (title, action) = match id {
                     None => (tr("CreateSnapshot"), tr("Create")),
                     Some(_) => (tr("RenameSnapshot"), tr("Rename")),
                 };
                 let field = TextBox::new()
-                    .header(tr("Name"))
+                    .automation_name(tr("Name"))
+                    .placeholder_text(tr("Name"))
                     .text(name)
                     .on_text_changed(
                         context.callback(|text: Rc<str>| Message::Name(text.to_string())),
                     );
-                let mut content: Vec<View> = vec![field.into()];
+                let mut content = Vec::new();
                 if id.is_none() && running {
-                    content.push(paragraph(tr("SnapshotOfRunning")).into());
+                    // Pull the note into ContentDialog's default title bottom margin.
+                    let note = secondary(tr("SnapshotOfRunning"))
+                        .text_wrapping(TextWrapping::Wrap)
+                        .margin(Thickness::new(0.0, -8.0, 0.0, 0.0));
+                    content.push(keyed("note", note));
                 }
+                content.push(keyed("name", field));
                 ContentDialog::new()
                     .title(title)
-                    .content(StackPanel::new().spacing(12.0).children(content))
+                    .content(StackPanel::new().spacing(12.0).keyed_children(content))
                     .primary_button_text(action)
                     .close_button_text(tr("Cancel"))
                     .is_primary_button_enabled(!name.trim().is_empty())
@@ -263,7 +267,7 @@ impl Component for Snapshots {
     }
 
     fn update(&mut self, message: Message, context: &ComponentContext<Self>) {
-        let status = shared().view(self.machine).map(|view| view.state.status);
+        let status = || shared().view(self.machine).map(|view| view.state.status);
         match message {
             Message::State => {
                 self.pending.taken();
@@ -277,7 +281,7 @@ impl Component for Snapshots {
                 self.entries.get_or_insert_default();
                 shared().alert(error);
             }
-            Message::Create if status == Some(Status::Saved) => {
+            Message::Create if status() == Some(Status::Saved) => {
                 shared().alert(tr("SnapshotNeedsNoState").into());
             }
             Message::Create => {
@@ -287,12 +291,11 @@ impl Component for Snapshots {
                     name: tr_f("SnapshotName", &[("number", &number)]),
                 });
             }
-            Message::Ask(Question::Restore { .. }) if status != Some(Status::Stopped) => {
-                shared().alert(match status {
-                    Some(Status::Saved) => tr("SnapshotNeedsNoState").into(),
-                    _ => tr("SnapshotNeedsShutDown").into(),
-                });
-            }
+            Message::Ask(question @ Question::Restore { .. }) => match status() {
+                Some(Status::Stopped) => self.question = Some(question),
+                Some(Status::Saved) => shared().alert(tr("SnapshotNeedsNoState").into()),
+                _ => shared().alert(tr("SnapshotNeedsShutDown").into()),
+            },
             Message::Ask(question) => self.question = Some(question),
             Message::Name(text) => {
                 if let Some(Question::Name { name, .. }) = &mut self.question {
@@ -305,9 +308,9 @@ impl Component for Snapshots {
     }
 
     fn view(&self, input: &Input, context: &mut ViewContext<Self>) -> View {
-        let view = shared().view(self.machine);
-        let can_change =
-            (view.as_ref()).is_some_and(|view| shared().can(Operation::Snapshots, view));
+        let machine = shared().view(self.machine);
+        let view = machine.as_ref();
+        let can_change = view.is_some_and(|view| shared().can(Operation::Snapshots, view));
         let can_create = can_change && view.is_some_and(|view| view.can_take_snapshot());
         let working = shared().operation(self.machine) == Some(Operation::Snapshots);
         let mut commands: Vec<View> = Vec::new();
@@ -334,21 +337,18 @@ impl Component for Snapshots {
             .children(commands);
         let title = breadcrumb(
             input.narrow,
-            &input.parent,
+            [(input.parent.as_str(), input.on_back.clone())],
             tr("Snapshots"),
-            input.on_back.clone(),
         );
         let header = command_header(input.narrow, title, commands);
         let page = match self.entries.as_deref() {
             Some(entries @ [_, ..]) => {
-                let rows: Vec<_> = (entries.iter())
-                    .map(|entry| {
-                        let row = Self::row(entry, input.narrow, can_change, context);
-                        KeyedView::new(entry.id.to_string(), row)
-                    })
-                    .collect();
+                let rows = entries.iter().map(|entry| {
+                    let row = Self::row(entry, input.narrow, can_change, context);
+                    keyed(entry.id.to_string(), row)
+                });
                 let rows = StackPanel::new().spacing(4.0).keyed_children(rows);
-                page(input.narrow, header, vec![rows.into()])
+                page(input.narrow, header, [keyed("snapshots", rows)])
             }
             entries => {
                 let content: View = if entries.is_none() {
@@ -359,8 +359,10 @@ impl Component for Snapshots {
                 centered_page(input.narrow, header, content)
             }
         };
+        let running = view.is_some_and(|view| view.state.status.active());
+        let dialog = self.dialog(running, context);
         Grid::new()
-            .children((page, Border::new().content_dialog(self.dialog(context))))
+            .children((page, Border::new().content_dialog(dialog)))
             .into()
     }
 }

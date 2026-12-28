@@ -629,13 +629,8 @@ impl Component for Console {
                     .content(screen),
             ),
         ];
-        if let Some(failure) = view.and_then(|view| shared().failure(view)) {
-            let failure = InfoBar::new()
-                .title(tr("ErrorTitle"))
-                .message(failure)
-                .severity(InfoBarSeverity::Error)
-                .is_open(true)
-                .on_closed(context.message(Message::Dismiss));
+        if let Some(error) = view.and_then(|view| shared().failure(view)) {
+            let failure = layout::failure(error, context.message(Message::Dismiss));
             children.push(keyed(
                 "failure",
                 Border::new()

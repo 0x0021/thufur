@@ -2,7 +2,7 @@
 //! guest.
 use super::{
     Editing, Editor, Message,
-    rows::{Row, hook},
+    rows::{Row, hook, notice},
 };
 use crate::{
     i18n::{tr, tr_f},
@@ -21,11 +21,10 @@ const CLIPBOARD: [Clipboard; 4] = [
 impl Editor {
     pub(super) fn integration(&self, editing: &Editing, context: &ViewContext<Self>) -> Vec<Row> {
         let config = &editing.draft.config;
-        let note = TextBlock::new()
-            .text(tr_f("IntegrationDescription", &[]))
-            .text_wrapping(TextWrapping::Wrap)
-            .opacity(0.7);
-        let mut rows = vec![("note".to_owned(), note.into())];
+        let mut rows = vec![notice(
+            InfoBarSeverity::Informational,
+            tr_f("IntegrationDescription", &[]),
+        )];
         if config.graphics.enabled {
             rows.push(self.toggle(
                 context,

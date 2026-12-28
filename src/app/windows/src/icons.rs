@@ -1,6 +1,6 @@
 //! Segoe Fluent Icons glyphs, for icons WinUI's symbols lack.
 use thufur_manager::config::Guest;
-use windows_reactor::{Button, ButtonStyle, FontIcon, Key, MenuItem};
+use windows_reactor::{Button, ButtonStyle, EncodedImage, FontIcon, Key, MenuItem};
 
 pub const COMPUTER: &str = "\u{E977}";
 pub const WARNING: &str = "\u{E7BA}";
@@ -12,7 +12,6 @@ pub const SESSION: &str = "\u{E770}";
 pub const DISPLAY: &str = "\u{E7F4}";
 pub const AGENT: &str = "\u{E99A}";
 pub const LINK: &str = "\u{E71B}";
-pub const INFO: &str = "\u{E946}";
 pub const PROCESSOR: &str = "\u{E950}";
 pub const STORAGE: &str = "\u{EDA2}";
 pub const USB: &str = "\u{E88E}";
@@ -30,13 +29,17 @@ pub const PRIVACY: &str = "\u{E72E}";
 pub const LICENSE: &str = "\u{E8A5}";
 pub const LOGS: &str = "\u{E9F9}";
 pub const FULL_SCREEN: &str = "\u{E740}";
-pub const SEAMLESS: &str = "\u{E8A7}";
+pub const OPEN_IN_NEW_WINDOW: &str = "\u{E8A7}";
 pub const EXIT_FULL_SCREEN: &str = "\u{E73F}";
 pub const MORE: &str = "\u{E712}";
 pub const EDIT: &str = "\u{E70F}";
 pub const DELETE: &str = "\u{E74D}";
 pub const EXPORT: &str = "\u{EDE1}";
 pub const CHEVRON_RIGHT: &str = "\u{E76C}";
+
+pub fn app() -> EncodedImage {
+    EncodedImage::from_static(include_bytes!("../Assets/thufur.svg"))
+}
 
 pub fn guest(guest: Guest) -> &'static str {
     match guest {
