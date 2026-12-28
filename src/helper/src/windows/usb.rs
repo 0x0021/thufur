@@ -24,13 +24,17 @@ use windows_sys::{
             Usb::{IOCTL_USB_HUB_CYCLE_PORT, USB_CYCLE_PORT_PARAMS},
         },
         Foundation::{
-            DEVPROPKEY, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GetLastError,
+            DEVPROPKEY, ERROR_ALREADY_EXISTS, ERROR_BUSY, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA,
+            ERROR_SUCCESS, ERROR_SUCCESS_REBOOT_REQUIRED, ERROR_UNSUPPORTED_TYPE, GetLastError,
             MAX_PATH,
         },
         Storage::FileSystem::SYNCHRONIZE,
         System::{
             IO::DeviceIoControl,
-            Registry::{HKEY, REG_MULTI_SZ, RegCloseKey, RegDeleteValueW, RegSetValueExW},
+            Registry::{
+                HKEY, REG_MULTI_SZ, RRF_RT_REG_MULTI_SZ, RegCloseKey, RegDeleteValueW,
+                RegGetValueW, RegSetValueExW,
+            },
             SystemInformation::GetSystemWindowsDirectoryW,
             Threading::{CreateMutexW, OpenMutexW},
         },
@@ -48,10 +52,23 @@ const START: Duration = Duration::from_secs(5);
 /// Has the elevated helper lend the device, and returns the path of its
 /// interface. The device goes back once the stream closes.
 pub fn lend(id: &str) -> io::Result<(LocalStream, String)> {
-    let path = socket_path(&format!("thufur-usb-{}.sock", Uuid::new_v4().simple()))?;
-    let stream = channel::ask(&path, channel::USB, id.as_bytes())?;
+    let stream = request(channel::USB, id)?;
     let interface = interfaces(&INTERFACE, id).pop();
     Ok((stream, interface.ok_or(io::ErrorKind::NotFound)?))
+}
+
+fn request(kind: u8, id: &str) -> io::Result<LocalStream> {
+    let path = socket_path(&format!("thufur-usb-{}.sock", Uuid::new_v4().simple()))?;
+    channel::ask(&path, kind, id.as_bytes())
+}
+
+pub fn restore_elevated(id: &str) -> io::Result<()> {
+    request(channel::RESTORE_USB, id).map(drop)
+}
+
+pub fn restore(id: &str) -> io::Result<()> {
+    let _lock = lock(id)?;
+    Node::restore_if_marked(id)
 }
 
 /// Whether a helper has the device lent now.
@@ -162,41 +179,44 @@ pub fn hub(device: u32) -> Option<(File, u32)> {
     Some((hub, u32::from_le_bytes(port.try_into().ok()?)))
 }
 
-/// A device on WinUSB, which gets the driver Windows prefers for it when
-/// dropped, even if it was unplugged meanwhile.
+fn lock(id: &str) -> io::Result<OwnedHandle> {
+    // One interface of a composite device is no device of its own.
+    let whole = (id.split('\\').nth(1)).is_some_and(|name| !name.contains("&MI_"));
+    if !id.starts_with(r"USB\VID_") || !whole || id.contains('\0') {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    // SAFETY: The name is terminated and the returned handle has one owner.
+    unsafe {
+        let raw = CreateMutexW(null(), 0, name(id).as_ptr());
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let held = GetLastError() == ERROR_ALREADY_EXISTS;
+        let lock = OwnedHandle::from_raw_handle(raw);
+        if held {
+            return Err(io::Error::other("Another virtual machine has the device."));
+        }
+        Ok(lock)
+    }
+}
+
 pub(super) struct Loan {
-    node: Node,
+    id: String,
     _lock: OwnedHandle,
 }
 
 impl Loan {
     pub fn new(id: &str) -> io::Result<Self> {
-        // One interface of a composite device is no device of its own.
-        let whole = (id.split('\\').nth(1)).is_some_and(|name| !name.contains("&MI_"));
-        if !id.starts_with(r"USB\VID_") || !whole {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        // SAFETY: The name is terminated and the returned handle has one owner.
-        let lock = unsafe {
-            let raw = CreateMutexW(null(), 0, name(id).as_ptr());
-            if raw.is_null() {
-                return Err(io::Error::last_os_error());
-            }
-            let held = GetLastError() == ERROR_ALREADY_EXISTS;
-            let lock = OwnedHandle::from_raw_handle(raw);
-            if held {
-                return Err(io::Error::other("Another virtual machine has the device."));
-            }
-            lock
-        };
+        let lock = lock(id)?;
+        let node = Node::open(id)?;
+        let expendable = node.expendable();
+        node.register(true)?;
         let loan = Self {
-            node: Node::open(id)?,
+            id: id.to_owned(),
             _lock: lock,
         };
-        let expendable = loan.node.expendable();
-        loan.node.register(true)?;
-        let used = loan.node.install(Some(&loan.node.winusb()?))?;
-        if used && !(expendable && loan.node.replug().is_ok()) {
+        let used = node.install(Some(&node.winusb()?))?;
+        if used && !(expendable && node.replug().is_ok()) {
             return Err(io::Error::other(
                 "This PC is using the device. Close the files and apps that use it, then try again.",
             ));
@@ -214,8 +234,10 @@ impl Loan {
 
 impl Drop for Loan {
     fn drop(&mut self) {
-        let _ = self.node.register(false);
-        let _ = self.node.install(None);
+        if Node::restore(&self.id).is_err() && !interfaces(&INTERFACE, &self.id).is_empty() {
+            thread::sleep(Duration::from_millis(250));
+            let _ = Node::restore_if_marked(&self.id);
+        }
     }
 }
 
@@ -252,15 +274,47 @@ impl Node {
         }
     }
 
-    /// Names the interface that WinUSB gives the device as it starts, or
-    /// takes the name back.
-    fn register(&self, lent: bool) -> io::Result<()> {
+    fn restore_if_marked(id: &str) -> io::Result<()> {
+        // The device may have changed hands during elevation or a retry delay.
+        if interfaces(&INTERFACE, id).is_empty() {
+            return Ok(());
+        }
+        Self::restore(id)
+    }
+
+    fn restore(id: &str) -> io::Result<()> {
+        // The set used to lend the device restricts driver searches to winusb.inf.
+        let node = Self::open(id)?;
+        // Remove our interface marker before reinstalling so WinUSB or an
+        // append-only INF does not carry it onto the restored driver.
+        let cleared = node.register(false)?;
+        let restart = match node.install(None) {
+            Ok(restart) => restart,
+            Err(error) => {
+                if cleared {
+                    let _ = node.register(true);
+                }
+                return Err(error);
+            }
+        };
+        if restart {
+            return Err(io::Error::from_raw_os_error(
+                ERROR_SUCCESS_REBOOT_REQUIRED as i32,
+            ));
+        }
+        if !interfaces(&INTERFACE, id).is_empty() {
+            return Err(io::Error::from_raw_os_error(ERROR_BUSY as i32));
+        }
+        Ok(())
+    }
+
+    fn register(&self, lent: bool) -> io::Result<bool> {
         let name = wide("DeviceInterfaceGUIDs");
         let mut value = wide(&INTERFACE.braced().to_string());
         value.push(0);
         // SAFETY: The device is in the set, the key closes once, and the
         // value is of the size given.
-        let status = unsafe {
+        let (status, changed) = unsafe {
             let key: HKEY = SetupDiCreateDevRegKeyW(
                 self.set,
                 &self.data,
@@ -273,24 +327,45 @@ impl Node {
             if key as isize == -1 {
                 return Err(io::Error::last_os_error());
             }
-            let status = if lent {
-                let size = size_of_val(value.as_slice()) as u32;
-                RegSetValueExW(
+            let mut size = size_of_val(value.as_slice()) as u32;
+            let result = if lent {
+                let status = RegSetValueExW(
                     key,
                     name.as_ptr(),
                     0,
                     REG_MULTI_SZ,
                     value.as_ptr().cast(),
                     size,
-                )
+                );
+                (status, status == ERROR_SUCCESS)
             } else {
-                RegDeleteValueW(key, name.as_ptr())
+                let mut current = vec![0u16; value.len()];
+                let read = RegGetValueW(
+                    key,
+                    null(),
+                    name.as_ptr(),
+                    RRF_RT_REG_MULTI_SZ,
+                    null_mut(),
+                    current.as_mut_ptr().cast(),
+                    &mut size,
+                );
+                match read {
+                    ERROR_SUCCESS if current == value => {
+                        let status = RegDeleteValueW(key, name.as_ptr());
+                        (status, status == ERROR_SUCCESS)
+                    }
+                    ERROR_SUCCESS
+                    | ERROR_FILE_NOT_FOUND
+                    | ERROR_MORE_DATA
+                    | ERROR_UNSUPPORTED_TYPE => (ERROR_SUCCESS, false),
+                    error => (error, false),
+                }
             };
             RegCloseKey(key);
-            status
+            result
         };
         match status {
-            ERROR_SUCCESS => Ok(()),
+            ERROR_SUCCESS => Ok(changed),
             _ => Err(io::Error::from_raw_os_error(status as i32)),
         }
     }
@@ -426,4 +501,15 @@ impl Drop for Node {
         // SAFETY: The set is this one's own.
         unsafe { SetupDiDestroyDeviceInfoList(self.set) };
     }
+}
+
+#[test]
+fn recovery_respects_a_new_loan_and_a_disconnected_device() {
+    let id = format!(r"USB\VID_0000&PID_0000\{}", Uuid::new_v4().simple());
+    let loan = lock(&id).unwrap();
+    assert!(restore(&id).is_err());
+    assert!(lent(&id));
+    drop(loan);
+    assert!(!lent(&id));
+    restore(&id).unwrap();
 }

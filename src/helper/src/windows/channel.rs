@@ -33,6 +33,7 @@ const START: Duration = Duration::from_secs(30);
 /// The kinds of a request, its first byte.
 const BRIDGE: u8 = 0;
 pub(super) const USB: u8 = 1;
+pub(super) const RESTORE_USB: u8 = 2;
 
 fn launch(path: &Path) -> io::Result<OwnedHandle> {
     let exe = env::current_exe()?.with_file_name("thufur-helper.exe");
@@ -185,6 +186,10 @@ pub fn run() -> io::Result<()> {
             let id = std::str::from_utf8(id).map_err(io::Error::other)?;
             let _loan = answer(&stream, usb::Loan::new(id))?;
             packet::receive(&stream, &mut buffer).map(drop)
+        }
+        (&RESTORE_USB, id) => {
+            let id = std::str::from_utf8(id).map_err(io::Error::other)?;
+            answer(&stream, usb::restore(id))
         }
         _ => Err(io::ErrorKind::InvalidData.into()),
     }

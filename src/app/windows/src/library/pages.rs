@@ -304,8 +304,8 @@ impl Library {
 
 /// The devices that no machine gave back to this PC.
 fn usb_left(context: &ViewContext<Library>) -> Vec<View> {
-    let left = shared().usb_left.lock().unwrap();
-    let views = left.iter().flat_map(|device| {
+    let recovery = shared().recovery.lock().unwrap();
+    let views = recovery.left.iter().flat_map(|device| {
         [
             InfoBar::new()
                 .title(tr_f("UsbLeft", &[("name", &device.name)]))
@@ -316,6 +316,7 @@ fn usb_left(context: &ViewContext<Library>) -> Vec<View> {
                 .into(),
             Button::new()
                 .content(tr("UsbRestore"))
+                .is_enabled(!recovery.restoring.contains(&device.id))
                 .on_click(context.message(Message::RestoreUsb(device.clone())))
                 .into(),
         ]

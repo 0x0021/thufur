@@ -2,11 +2,12 @@
 //! a device comes or goes and shared with the manager for its agents.
 use crate::{app::shared, i18n::tr_f};
 use std::{
+    collections::HashSet,
     ffi::c_void,
     hash::{DefaultHasher, Hash, Hasher},
     os::windows::io::AsRawHandle,
     ptr::{null, null_mut},
-    sync::mpsc,
+    sync::{OnceLock, mpsc},
     time::Duration,
 };
 use thufur_helper::usb::{self, children, list, split, strings, text};
@@ -32,7 +33,7 @@ use windows_sys::Win32::{
             UsbFullSpeed, UsbHighSpeed, UsbLowSpeed,
         },
     },
-    Foundation::ERROR_SUCCESS,
+    Foundation::{ERROR_BUSY, ERROR_SUCCESS},
     System::{
         IO::DeviceIoControl,
         Registry::{HKEY, KEY_READ, RRF_RT_REG_MULTI_SZ, RRF_RT_REG_SZ, RegCloseKey, RegGetValueW},
@@ -42,52 +43,80 @@ use windows_sys::Win32::{
 /// How long the devices settle before they are listed again.
 const SETTLE: Duration = Duration::from_millis(500);
 
+#[derive(Default)]
+pub struct Recovery {
+    pub left: Vec<UsbAccessory>,
+    pub restoring: HashSet<u64>,
+}
+
+static CHANGES: OnceLock<mpsc::Sender<Option<u64>>> = OnceLock::new();
+
 /// Lists the devices now and as they change, until the app ends.
 pub fn start() {
-    let (changed, changes) = mpsc::channel::<()>();
+    let (changed, changes) = mpsc::channel();
+    CHANGES.set(changed).unwrap();
     let filter = CM_NOTIFY_FILTER {
         cbSize: size_of::<CM_NOTIFY_FILTER>() as u32,
         Flags: CM_NOTIFY_FILTER_FLAG_ALL_INTERFACE_CLASSES,
         FilterType: CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE,
         ..Default::default()
     };
-    let context = Box::into_raw(Box::new(changed.clone()));
-    // SAFETY: The callback's context lives as long as the registration,
-    // which nothing ends.
+    // SAFETY: The filter lives through the call and the callback needs no context.
     unsafe {
-        CM_Register_Notification(&filter, context.cast(), Some(notified), &mut null_mut());
+        CM_Register_Notification(&filter, null_mut(), Some(notified), &mut null_mut());
     }
-    let _ = changed.send(());
     std::thread::spawn(move || {
-        while changes.recv().is_ok() {
+        let mut event = None;
+        loop {
             std::thread::sleep(SETTLE);
-            while changes.try_recv().is_ok() {}
+            // A scan that overlaps a restore can see its temporary lock or a
+            // missing interface. Only a subsequent scan may retire the request.
+            let finished: Vec<_> = std::iter::once(event)
+                .chain(changes.try_iter())
+                .flatten()
+                .collect();
             let devices = scan();
-            let left: Vec<_> = devices.iter().filter(|d| left(d)).cloned().collect();
-            let gone = std::mem::replace(&mut *shared().usb_left.lock().unwrap(), left.clone());
-            let known = std::mem::replace(&mut *shared().usb.lock().unwrap(), devices.clone());
-            if known != devices {
+            let (pending_changed, held) = recover(&devices, &finished);
+            let mut known = shared().usb.lock().unwrap();
+            let devices_changed = *known != devices;
+            if devices_changed {
+                known.clone_from(&devices);
+            }
+            drop(known);
+            if devices_changed {
                 let _ = shared().manager.request(Request::UsbDevices {
                     devices: devices.clone(),
                 });
             }
-            if known != devices || gone != left {
+            if devices_changed || pending_changed {
                 shared().notify(false);
             }
+            // A helper can exit without a device notification.
+            event = if held.is_empty() {
+                changes.recv().unwrap()
+            } else {
+                loop {
+                    match changes.recv_timeout(Duration::from_secs(2)) {
+                        Ok(event) => break event,
+                        Err(_) if held.iter().any(|&(instance, id)| !in_use(instance, id)) => {
+                            break None;
+                        }
+                        Err(_) => {}
+                    }
+                }
+            };
         }
     });
 }
 
 unsafe extern "system" fn notified(
     _: HCMNOTIFICATION,
-    context: *const c_void,
+    _: *const c_void,
     _: CM_NOTIFY_ACTION,
     _: *const CM_NOTIFY_EVENT_DATA,
     _: u32,
 ) -> u32 {
-    // SAFETY: `start` leaves the context to the registration.
-    let changed = unsafe { &*context.cast::<mpsc::Sender<()>>() };
-    let _ = changed.send(());
+    let _ = CHANGES.get().unwrap().send(None);
     ERROR_SUCCESS
 }
 
@@ -112,7 +141,10 @@ fn device(id: &str) -> Option<UsbAccessory> {
     }
     // Its own setup may have chosen WinUSB, which then stays.
     let path = (text(node, &DEVPKEY_Device_Service))
-        .filter(|service| service.eq_ignore_ascii_case("WinUSB"))
+        .filter(|service| {
+            service.eq_ignore_ascii_case("WinUSB")
+                && usb::interfaces(&usb::INTERFACE, id).is_empty()
+        })
         .and_then(|_| interface(node, id));
     let name = text(node, &DEVPKEY_Device_BusReportedDeviceDesc).unwrap_or_else(|| {
         tr_f(
@@ -146,17 +178,72 @@ fn kept(node: u32) -> bool {
         || children(node).any(kept)
 }
 
-/// Whether a machine that had the device ended without giving it back, as
-/// when this PC lost power.
-fn left(device: &UsbAccessory) -> bool {
-    std::str::from_utf8(&device.accessory)
-        .is_ok_and(|id| !usb::interfaces(&usb::INTERFACE, id).is_empty() && !usb::lent(id))
+fn in_use(instance: &str, id: u64) -> bool {
+    // The VMM can keep using the device after its helper exits.
+    usb::lent(instance)
+        || shared()
+            .manager
+            .views()
+            .iter()
+            .any(|view| view.state.usb.iter().any(|d| d.id == id))
 }
 
-/// Gives this PC its device back, as letting go of a loan does.
+fn recover<'a>(devices: &'a [UsbAccessory], finished: &[u64]) -> (bool, Vec<(&'a str, u64)>) {
+    let mut left = Vec::new();
+    let mut held = Vec::new();
+    for device in devices {
+        let Ok(instance) = std::str::from_utf8(&device.accessory) else {
+            continue;
+        };
+        if !instance.starts_with(r"USB\") || usb::interfaces(&usb::INTERFACE, instance).is_empty() {
+            continue;
+        }
+        if in_use(instance, device.id) {
+            held.push((instance, device.id));
+            continue;
+        }
+        // Unrelated device notifications must not retry a failed restore.
+        let pending = shared()
+            .recovery
+            .lock()
+            .unwrap()
+            .left
+            .iter()
+            .any(|d| d.id == device.id);
+        if pending || usb::restore(instance).is_err() {
+            left.push(device.clone());
+        }
+    }
+    let mut recovery = shared().recovery.lock().unwrap();
+    for id in finished {
+        recovery.restoring.remove(id);
+    }
+    for (index, device) in recovery.left.iter().enumerate() {
+        if recovery.restoring.contains(&device.id) && !left.iter().any(|d| d.id == device.id) {
+            left.insert(index.min(left.len()), device.clone());
+        }
+    }
+    let changed = !finished.is_empty() || recovery.left != left;
+    recovery.left = left;
+    (changed, held)
+}
+
 pub fn restore(device: &UsbAccessory) -> Result<(), String> {
-    let id = std::str::from_utf8(&device.accessory).map_err(|e| e.to_string())?;
-    usb::lend(id).map(drop).map_err(|e| e.to_string())
+    let instance = std::str::from_utf8(&device.accessory).map_err(|e| e.to_string())?;
+    {
+        let mut recovery = shared().recovery.lock().unwrap();
+        if !recovery.left.contains(device) || !recovery.restoring.insert(device.id) {
+            return Ok(());
+        }
+    }
+    shared().notify(false);
+    let result = if in_use(instance, device.id) {
+        Err(std::io::Error::from_raw_os_error(ERROR_BUSY as i32))
+    } else {
+        usb::restore_elevated(instance)
+    };
+    let _ = CHANGES.get().unwrap().send(Some(device.id));
+    result.map_err(|e| e.to_string())
 }
 
 /// The vendor and product of a whole device; an interface of a composite

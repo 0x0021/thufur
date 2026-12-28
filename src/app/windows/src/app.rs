@@ -46,8 +46,7 @@ pub struct Shared {
     /// The image that installs Thufur Tools in a guest.
     pub tools: Option<PathBuf>,
     pub usb: Mutex<Vec<UsbAccessory>>,
-    /// Those of them that no machine gave back.
-    pub usb_left: Mutex<Vec<UsbAccessory>>,
+    pub recovery: Mutex<usb::Recovery>,
 }
 
 #[derive(Default)]
@@ -128,7 +127,7 @@ pub fn run() -> ExitCode {
             notices,
             tools,
             usb: Mutex::default(),
-            usb_left: Mutex::default(),
+            recovery: Mutex::default(),
         })
     });
     let state = match opened {
