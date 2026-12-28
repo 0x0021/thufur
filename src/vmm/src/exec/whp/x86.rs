@@ -27,6 +27,7 @@ use thufur_x86::cpuid::{SVM, VMX, X2APIC, leaf_p6, native_leaf};
 use vm_memory::{GuestMemoryBackend, GuestMemoryRegion};
 use windows_sys::Win32::System::Hypervisor::*;
 
+const XSAVEC: u32 = 1 << 1;
 const LEAVES: [u32; 7] = [0, 1, 7, 0xd, 0x8000_0000, 0x8000_0001, 0x8000_0008];
 
 fn cpuid_defaults(exit: &WHV_X64_CPUID_ACCESS_CONTEXT) -> [u32; 4] {
@@ -68,6 +69,8 @@ impl Cpu {
         }
         match leaf {
             1 => values[2] &= !(VMX | X2APIC),
+            // WHP can advertise XSAVEC without reporting a compacted area size.
+            0xd if index == 1 && values[1] == 0 => values[0] &= !XSAVEC,
             0x8000_0001 => values[2] &= !SVM,
             0x8000_000a => return [0; 4],
             0xb | 0x1f if leaf > self.leaves[0][0] => return values,
