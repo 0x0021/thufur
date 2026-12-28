@@ -1,6 +1,10 @@
 use std::{
     ffi::c_void,
-    os::windows::{ffi::OsStrExt, process::CommandExt},
+    os::windows::{
+        ffi::OsStrExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
 };
 use thufur_platform::{package_family, plain_path};
@@ -13,10 +17,11 @@ use windows::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, ERROR_ALREADY_EXISTS, FILETIME, GetLastError, SYSTEMTIME, WAIT_OBJECT_0,
+        ERROR_ALREADY_EXISTS, FILETIME, FreeLibrary, GetLastError, SYSTEMTIME, WAIT_OBJECT_0,
     },
     Globalization::{GetDateFormatEx, GetTimeFormatEx},
     System::{
+        LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW},
         Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject},
         Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
     },
@@ -24,6 +29,7 @@ use windows_sys::Win32::{
         ASFW_ANY, AllowSetForegroundWindow, MB_ICONERROR, MB_OK, MessageBoxW,
     },
 };
+use windows_sys::core::{s, w};
 
 pub fn wide(text: &str) -> Vec<u16> {
     std::ffi::OsStr::new(text)
@@ -32,17 +38,36 @@ pub fn wide(text: &str) -> Vec<u16> {
         .collect()
 }
 
-pub fn message_box(title: &str, text: &str) {
-    let (title, text) = (wide(title), wide(text));
-    // SAFETY: Both strings end in a nul and outlive the call.
+pub fn show_error(text: &str) {
+    let text = wide(text);
+    // SAFETY: The string ends in a nul and outlives the call.
     unsafe {
         MessageBoxW(
             std::ptr::null_mut(),
             text.as_ptr(),
-            title.as_ptr(),
+            std::ptr::null(),
             MB_OK | MB_ICONERROR,
         )
     };
+}
+
+pub fn needs_package() -> bool {
+    if package_family().is_some() {
+        return false;
+    }
+    // Windows 10 resolves the DLL but lacks the exports Reactor uses when unpackaged.
+    let name = w!("api-ms-win-appmodel-runtime-l1-1-5.dll");
+    // SAFETY: The names are terminated and the module stays loaded for both lookups.
+    unsafe {
+        let module = LoadLibraryExW(name, std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if module.is_null() {
+            return true;
+        }
+        let missing = GetProcAddress(module, s!("TryCreatePackageDependency")).is_none()
+            || GetProcAddress(module, s!("AddPackageDependency")).is_none();
+        FreeLibrary(module);
+        missing
+    }
 }
 
 pub fn show_in_explorer(path: &Path) {
@@ -62,39 +87,39 @@ pub fn known_folder(id: &GUID) -> Option<PathBuf> {
 }
 
 /// The app's hold on being the only one in this session.
-pub struct Instance(*mut c_void);
+pub struct Instance(OwnedHandle);
 
 impl Instance {
     /// Nothing when the app runs already, which then shows its window if
     /// `present`.
-    pub fn claim(present: bool) -> Option<Self> {
-        let name = wide("Local\\moe.zhs.Thufur");
-        // SAFETY: The name ends in a nul and outlives the call, and only
-        // this thread reads its last error.
+    pub fn claim(present: bool) -> Result<Option<Self>, String> {
+        // SAFETY: The name is terminated and a successful call gives us one handle.
         unsafe {
-            let event = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
-            if GetLastError() != ERROR_ALREADY_EXISTS {
-                return Some(Self(event));
+            let event = CreateEventW(std::ptr::null(), 0, 0, w!("Local\\moe.zhs.Thufur"));
+            if event.is_null() {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            let existing = GetLastError() == ERROR_ALREADY_EXISTS;
+            let instance = Self(OwnedHandle::from_raw_handle(event));
+            if !existing {
+                return Ok(Some(instance));
             }
             if present {
                 AllowSetForegroundWindow(ASFW_ANY);
-                SetEvent(event);
+                instance.signal();
             }
-            CloseHandle(event);
         }
-        None
+        Ok(None)
     }
 
-    /// Calls `present` for each later start of the app. The event stays
-    /// until the process ends.
-    pub fn watch(self, present: impl Fn() + Send + 'static) {
-        let event = self.0 as usize;
-        std::thread::spawn(move || {
-            // SAFETY: The event is never closed.
-            while unsafe { WaitForSingleObject(event as *mut c_void, INFINITE) } == WAIT_OBJECT_0 {
-                present();
-            }
-        });
+    pub fn signal(&self) {
+        // SAFETY: The event is open for the call.
+        unsafe { SetEvent(self.0.as_raw_handle()) };
+    }
+
+    pub fn wait(&self) -> bool {
+        // SAFETY: The event stays open throughout the wait.
+        unsafe { WaitForSingleObject(self.0.as_raw_handle(), INFINITE) == WAIT_OBJECT_0 }
     }
 }
 

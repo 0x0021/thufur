@@ -597,6 +597,9 @@
   <data name="OpenTitle" xml:space="preserve">
     <value>打开虚拟机</value>
   </data>
+  <data name="PackageRequired" xml:space="preserve">
+    <value>无法直接运行此文件。请从“开始”菜单打开 {app}。</value>
+  </data>
   <data name="Password" xml:space="preserve">
     <value>密码（可选）</value>
   </data>
@@ -704,9 +707,6 @@
   </data>
   <data name="SoundCard" xml:space="preserve">
     <value>声卡</value>
-  </data>
-  <data name="StartFailed" xml:space="preserve">
-    <value>{app} 无法启动</value>
   </data>
   <data name="StartedInBackground" xml:space="preserve">
     <value>{agent}在后台启动了此虚拟机。</value>

@@ -47,6 +47,8 @@ The Windows builds run on macOS, with the files from the Enterprise WDK that [`s
 - `make build-windows` builds the app, which needs the Windows App Runtime 2.6.4 or later, the `thufur` command and an unsigned MSIX package with both.
 - `make driver` builds the drivers and the [guest test programs](tests/README.md).
 
+On Windows 10, run the app as a package. To test a local build, copy the `.build/windows/arm64` or `.build/windows/x64` directory to a Windows development machine with Developer Mode enabled. In PowerShell, run `Add-AppxPackage -Register .\AppxManifest.xml` from that directory, then open Thufur from Start. Keep the directory in place while the package is registered.
+
 ### Before sending a change
 
 Run `make format`, `make check-format` and `cargo clippy --all-targets`, and fix every warning. The first two use Xcode's formatters, so outside macOS run `cargo fmt --all` in their place.

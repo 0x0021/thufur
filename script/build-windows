@@ -74,6 +74,8 @@ package() {
     # Assets and AppxManifest.xml.
     cp "$app/resources.pri" "$tree/"
     sed "s/@VERSION@/$version/; s/@ARCH@/$1/" "$app/AppxManifest.xml" >"$tree/AppxManifest.xml"
+    # Windows 10 needs a registered package even for local builds.
+    rsync -a "$tree/Assets" "$tree/resources.pri" "$tree/AppxManifest.xml" "$root/$1/"
     cp "$app/ContentTypes.xml" "$tree/[Content_Types].xml"
     (
         cd "$tree"

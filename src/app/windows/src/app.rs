@@ -104,40 +104,49 @@ pub fn shared() -> &'static Shared {
 }
 
 pub fn run() -> ExitCode {
-    let background = std::env::var_os("THUFUR_BACKGROUND").is_some();
-    let Some(instance) = Instance::claim(!background) else {
-        return ExitCode::SUCCESS;
-    };
-    let opened = resources().and_then(|resources| {
-        let notices = resources.firmware.join("Licenses.txt");
-        let tools = resources.tools.clone();
-        let manager = Manager::open(&library()?, resources)?;
-        Ok(Shared {
-            manager,
-            runs: Mutex::default(),
-            watchers: Mutex::default(),
-            next: AtomicU64::new(1),
-            consoles: Mutex::default(),
-            exiting: AtomicBool::new(false),
-            saving: AtomicBool::new(false),
-            settings: Mutex::new(Settings::load()),
-            agents: Mutex::default(),
-            selection: Mutex::default(),
-            presenting: AtomicBool::new(false),
-            notices,
-            tools,
-            usb: Mutex::default(),
-            recovery: Mutex::default(),
-        })
-    });
-    let state = match opened {
-        Ok(shared) => SHARED.get_or_init(|| shared),
+    // Release the instance before the user follows the instructions in the dialog.
+    match start() {
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            shell::message_box(&tr_f("StartFailed", &[]), &error);
-            return ExitCode::FAILURE;
+            shell::show_error(&error);
+            ExitCode::FAILURE
         }
+    }
+}
+
+fn start() -> Result<(), String> {
+    let background = std::env::var_os("THUFUR_BACKGROUND").is_some();
+    let Some(instance) = Instance::claim(!background)? else {
+        return Ok(());
     };
-    instance.watch(|| shared().present());
+    let resources = resources()?;
+    let notices = resources.firmware.join("Licenses.txt");
+    let tools = resources.tools.clone();
+    let manager = Manager::open(&library()?, resources)?;
+    let state = SHARED.get_or_init(|| Shared {
+        manager,
+        runs: Mutex::default(),
+        watchers: Mutex::default(),
+        next: AtomicU64::new(1),
+        consoles: Mutex::default(),
+        exiting: AtomicBool::new(false),
+        saving: AtomicBool::new(false),
+        settings: Mutex::new(Settings::load()),
+        agents: Mutex::default(),
+        selection: Mutex::default(),
+        presenting: AtomicBool::new(false),
+        notices,
+        tools,
+        usb: Mutex::default(),
+        recovery: Mutex::default(),
+    });
+    let instance = Arc::new(instance);
+    let listener = Arc::clone(&instance);
+    let watcher = std::thread::spawn(move || {
+        while listener.wait() && !state.exiting.load(Ordering::Acquire) {
+            state.present();
+        }
+    });
     let commits = committer();
     let updates = state.manager.updates();
     updates.state.set(Some(Box::new(move || {
@@ -155,18 +164,15 @@ pub fn run() -> ExitCode {
         let _ = state.set_agent_access(access);
     }
     let result = Reactor::run_component::<Library>(());
+    state.exiting.store(true, Ordering::Release);
+    instance.signal();
+    let _ = watcher.join();
     let _ = state.agents.lock().unwrap().set(&state.manager, None);
     updates.state.set(None);
     updates.frames.set(None);
     updates.desktop.set(None);
     state.manager.shutdown();
-    match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            shell::message_box(tr("AppName"), &error.message());
-            ExitCode::FAILURE
-        }
-    }
+    result.map_err(|error| error.message())
 }
 
 impl Shared {
@@ -402,6 +408,9 @@ fn library() -> Result<PathBuf, String> {
 }
 
 fn resources() -> Result<Resources, String> {
+    if shell::needs_package() {
+        return Err(tr_f("PackageRequired", &[]));
+    }
     let data = thufur_mcp::package::folder().ok_or(tr("DataFolderUnknown"))?;
     let executable = std::env::current_exe().map_err(|e| e.to_string())?;
     let bin = executable.parent().ok_or(tr("AppFolderUnknown"))?;
