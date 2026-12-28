@@ -4,6 +4,7 @@ mod battery;
 
 pub use battery::read as battery;
 
+use super::GraphicsMemory;
 use objc2::{msg_send, rc::Retained, rc::autoreleasepool, runtime::AnyObject};
 use objc2_core_foundation::{CFData, CFRetained, CFString, CFType};
 use std::{
@@ -92,17 +93,25 @@ fn voltage_states() -> Option<u32> {
         .max()
 }
 
-/// The working set Metal recommends for the default device, or zero
-/// without one.
-pub fn graphics_memory() -> u64 {
+pub(super) fn graphics_memory() -> GraphicsMemory {
     autoreleasepool(|_| {
         // SAFETY: Create returns a +1 device or null.
         let Some(device) = (unsafe { Retained::from_raw(MTLCreateSystemDefaultDevice()) }) else {
-            return 0;
+            return GraphicsMemory::default();
         };
-        // SAFETY: MTLDevice declares this NSUInteger property.
-        let size: usize = unsafe { msg_send![&device, recommendedMaxWorkingSetSize] };
-        size as u64
+        // SAFETY: MTLDevice returns uint64_t, BOOL and NSUInteger respectively.
+        unsafe {
+            let total: u64 = msg_send![&device, recommendedMaxWorkingSetSize];
+            let segment: usize = if msg_send![&device, hasUnifiedMemory] {
+                msg_send![&device, maxBufferLength]
+            } else {
+                0
+            };
+            GraphicsMemory {
+                total: total >> 20,
+                segment: (segment >> 20) as u64,
+            }
+        }
     })
 }
 

@@ -2,6 +2,34 @@
 use ash::vk;
 use std::ops::Deref;
 
+/// Memory that the host and the GPU share as the host maps its own.
+pub const SHARED: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::from_raw(
+    vk::MemoryPropertyFlags::HOST_VISIBLE.as_raw()
+        | vk::MemoryPropertyFlags::HOST_COHERENT.as_raw()
+        | vk::MemoryPropertyFlags::HOST_CACHED.as_raw(),
+);
+
+/// A shared segment needs one allocation and one buffer covering it whole.
+pub fn shared_limit(
+    memory: &vk::PhysicalDeviceMemoryProperties,
+    imports_host_memory: bool,
+    properties11: &vk::PhysicalDeviceVulkan11Properties<'_>,
+    properties13: &vk::PhysicalDeviceVulkan13Properties<'_>,
+) -> u64 {
+    if imports_host_memory
+        || memory
+            .memory_types_as_slice()
+            .iter()
+            .any(|kind| kind.property_flags.contains(SHARED))
+    {
+        properties11
+            .max_memory_allocation_size
+            .min(properties13.max_buffer_size)
+    } else {
+        0
+    }
+}
+
 pub struct Instance {
     handle: ash::Instance,
     _entry: ash::Entry,

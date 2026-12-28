@@ -217,7 +217,20 @@ impl State {
     /// Creates the extension when the memory budget allows it.
     pub fn extension_init(&mut self) {
         let bytes = self.graphics_bytes();
-        if !self.svga3 || bytes > self.segments().limit() {
+        let limit = self.segments().limit();
+        if bytes > limit {
+            let reason = if limit == 0 {
+                "The host cannot share a graphics segment.".to_owned()
+            } else {
+                let requested = self.graphics_memory_mb;
+                let maximum = limit >> 20;
+                format!("The {requested} MiB segment exceeds the {maximum} MiB host limit.")
+            };
+            crate::report::report(
+                crate::Severity::Warning,
+                "Thufur display extension disabled",
+                Some(reason),
+            );
             return;
         }
         self.extension = Some(Box::new(Extension::new(bytes)));

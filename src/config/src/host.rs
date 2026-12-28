@@ -25,6 +25,30 @@ use windows as os;
 #[cfg(windows)]
 pub use windows::utc_offset;
 
+/// The host GPU's working set and the largest single shared segment, in MiB.
+#[derive(Default)]
+struct GraphicsMemory {
+    total: u64,
+    segment: u64,
+}
+
+impl GraphicsMemory {
+    fn limit(&self, svga3: bool, occupied: u64) -> u64 {
+        self.total
+            .saturating_sub(occupied + u64::from(crate::graphics::STAGING))
+            .min(u64::from(crate::graphics::ceiling(svga3)))
+    }
+
+    fn fit(&self, svga3: bool, mut budget: u64) -> u64 {
+        // SVGA3 can still serve other drivers where no segment fits.
+        if svga3 && self.segment >= u64::from(crate::graphics::MIN) {
+            budget = budget.min(self.segment);
+        }
+        let step = u64::from(crate::graphics::STEP);
+        budget / step * step
+    }
+}
+
 pub struct Resources {
     pub memory_mb: u32,
     pub cpus: u32,
@@ -45,20 +69,14 @@ impl Resources {
     pub fn graphics_ceilings(&self) -> [u32; 2] {
         let memory = u64::from(self.memory_mb);
         let staging = u64::from(crate::graphics::STAGING);
-        let shareable = os::graphics_memory() / (1024 * 1024);
-        let available = memory
-            .saturating_sub((memory / 4).max(2048) + staging)
-            .min(shareable.saturating_sub(staging));
-        let step = u64::from(crate::graphics::STEP);
-        [false, true].map(|svga3| {
-            (available.min(u64::from(crate::graphics::ceiling(svga3))) / step * step) as u32
-        })
+        let graphics = os::graphics_memory();
+        let available = memory.saturating_sub((memory / 4).max(2048) + staging);
+        [false, true]
+            .map(|svga3| graphics.fit(svga3, available.min(graphics.limit(svga3, 0))) as u32)
     }
 
-    /// The graphics memory a VM starts with. A request stands, and automatic
-    /// gives way to the guest and the other VMs down to the least the device
-    /// takes: how much the host can spare depends on what else it runs, which
-    /// no plan made here knows, so only what the host's GPU cannot hold is refused.
+    /// Only automatic budgets shrink. A request can be a saved device's
+    /// allocation, which must stay the same on restore.
     pub fn graphics_memory(
         &self,
         guest: u32,
@@ -67,13 +85,13 @@ impl Resources {
         requested: Option<u32>,
         svga3: bool,
     ) -> Result<u32, String> {
-        let bytes = os::graphics_memory();
+        let graphics = os::graphics_memory();
         #[cfg(not(target_os = "macos"))]
-        if bytes == 0 {
+        if graphics.total == 0 {
             return Err(vulkan::UNAVAILABLE.into());
         }
         self.graphics_memory_within(
-            bytes / (1024 * 1024),
+            graphics,
             guest,
             occupied_memory,
             occupied_graphics,
@@ -84,7 +102,7 @@ impl Resources {
 
     fn graphics_memory_within(
         &self,
-        shareable: u64,
+        graphics: GraphicsMemory,
         guest: u32,
         occupied_memory: u64,
         occupied_graphics: u64,
@@ -93,10 +111,7 @@ impl Resources {
     ) -> Result<u32, String> {
         let memory = u64::from(self.memory_mb);
         let overhead = u64::from(crate::graphics::STAGING);
-        let step = u64::from(crate::graphics::STEP);
-        let limit = shareable
-            .saturating_sub(occupied_graphics + overhead)
-            .min(u64::from(crate::graphics::ceiling(svga3)));
+        let limit = graphics.limit(svga3, occupied_graphics);
         let selected = requested.map_or_else(
             || {
                 let available = memory.saturating_sub(
@@ -107,7 +122,8 @@ impl Resources {
                         + overhead,
                 );
                 let automatic = u64::from(crate::graphics::automatic(svga3, self.memory_mb));
-                (automatic.min(available).min(limit) / step * step)
+                graphics
+                    .fit(svga3, automatic.min(available).min(limit))
                     .max(u64::from(crate::graphics::MIN))
             },
             u64::from,
@@ -146,19 +162,23 @@ pub fn brand() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::Resources;
+    use super::{GraphicsMemory, Resources};
 
     fn start(host: u32, guest: u32, requested: Option<u32>) -> Result<u32, String> {
         let host = Resources {
             memory_mb: host,
             cpus: 8,
         };
-        let shareable = u64::from(host.memory_mb) * 3 / 4;
-        host.graphics_memory_within(shareable, guest, 0, 0, requested, true)
+        let total = u64::from(host.memory_mb) * 3 / 4;
+        let graphics = GraphicsMemory {
+            total,
+            segment: total,
+        };
+        host.graphics_memory_within(graphics, guest, 0, 0, requested, true)
     }
 
     #[test]
-    fn a_small_host_still_starts_its_machines() {
+    fn graphics_memory_respects_host_and_segment_limits() {
         assert_eq!(start(4096, 2048, None), Ok(512));
         assert_eq!(start(8192, 6144, None), Ok(512));
         // A smaller guest is never given more.
@@ -168,5 +188,21 @@ mod tests {
         assert_eq!(start(16384, 4096, None), Ok(2048));
         assert_eq!(start(8192, 4096, Some(2048)), Ok(2048));
         assert!(start(8192, 4096, Some(6144)).is_err());
+
+        let host = Resources {
+            memory_mb: 16384,
+            cpus: 8,
+        };
+        let limited = |segment, requested, svga3| {
+            let graphics = GraphicsMemory {
+                total: 4096,
+                segment,
+            };
+            host.graphics_memory_within(graphics, 4096, 0, 1024, requested, svga3)
+        };
+        assert_eq!(limited(1200, None, true), Ok(1024));
+        assert_eq!(limited(1200, None, false), Ok(2048));
+        assert_eq!(limited(1200, Some(2048), true), Ok(2048));
+        assert_eq!(limited(256, None, true), Ok(2048));
     }
 }

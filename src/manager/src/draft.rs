@@ -137,7 +137,7 @@ impl Draft {
     /// leaves inconsistent.
     pub fn configure(&mut self, presets: &Presets, change: impl FnOnce(&mut Config)) {
         let config = &mut self.config;
-        let svga3 = config.svga3();
+        let display = (config.guest.kind, config.svga3());
         change(config);
         if !config.supports_uefi()
             && config
@@ -150,8 +150,8 @@ impl Draft {
         if !config.boot.uefi() {
             config.boot.secure_boot = false;
         }
-        if svga3 && !config.svga3() {
-            let maximum = presets.get(config.guest.kind).graphics_max(false);
+        if display != (config.guest.kind, config.svga3()) {
+            let maximum = presets.get(config.guest.kind).graphics_max(config.svga3());
             config.graphics.memory = config.graphics.memory.filter(|&m| m <= maximum);
         }
         let records = config.capabilities().recording_sound_cards;

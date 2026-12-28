@@ -93,13 +93,7 @@ struct VMEditor: View {
       .onChange(of: config.boot.uefi) { _, enabled in
         if !enabled { config.boot.secureBoot = false }
       }
-      .onChange(of: config.svga3) { _, svga3 in
-        if !svga3, let preset, let memory = config.graphics.memory,
-          memory > preset.graphicsMax.svga2
-        {
-          config.graphics.memory = nil
-        }
-      }
+      .onChange(of: config.svga3) { fitGraphicsMemory() }
   }
 
   private var draft: MachineDraft {
@@ -221,6 +215,7 @@ struct VMEditor: View {
         preset.fit(&config.hardware)
         config.name = name
         config.graphics = graphics
+        fitGraphicsMemory()
       }
     }
   }
@@ -329,6 +324,16 @@ struct VMEditor: View {
     soundCard.map { capabilities?.recordingSoundCards.contains($0) == true } ?? false
   }
 
+  private func graphicsMaximum(_ preset: Preset) -> Int {
+    config.svga3 ? preset.graphicsMax.svga3 : preset.graphicsMax.svga2
+  }
+
+  private func fitGraphicsMemory() {
+    if let preset, let memory = config.graphics.memory, memory > graphicsMaximum(preset) {
+      config.graphics.memory = nil
+    }
+  }
+
   private var display: some View {
     Group {
       Section {
@@ -344,7 +349,7 @@ struct VMEditor: View {
               value: Binding(
                 get: { config.graphics.memory ?? 0 },
                 set: { config.graphics.memory = $0 == 0 ? nil : $0 }),
-              range: 0...(config.svga3 ? preset.graphicsMax.svga3 : preset.graphicsMax.svga2),
+              range: 0...graphicsMaximum(preset),
               step: preset.graphicsStep, format: VMFormat.memory, zeroLabel: L10n.automatic.text)
           }
           if config.supportsAdapterIdentity {

@@ -1,6 +1,7 @@
 //! The Vulkan device the backend renders with and its one queue.
 use ash::vk;
-use thufur_platform::vulkan::Instance;
+pub use thufur_platform::vulkan::SHARED;
+use thufur_platform::vulkan::{Instance, shared_limit};
 
 pub struct Context {
     pub instance: Instance,
@@ -31,13 +32,6 @@ pub struct HostMemory {
     pub commands: ash::ext::external_memory_host::Device,
     pub alignment: u64,
 }
-
-/// Memory that the host and the GPU share as the host maps its own.
-pub const SHARED: vk::MemoryPropertyFlags = vk::MemoryPropertyFlags::from_raw(
-    vk::MemoryPropertyFlags::HOST_VISIBLE.as_raw()
-        | vk::MemoryPropertyFlags::HOST_COHERENT.as_raw()
-        | vk::MemoryPropertyFlags::HOST_CACHED.as_raw(),
-);
 
 /// The optional features the device has and the backend enabled.
 #[derive(Clone, Copy, Default)]
@@ -530,15 +524,8 @@ impl Context {
         let render = unsafe { device.get_device_queue(family, 0) };
         // SAFETY: The instance selected this physical device.
         let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
-        let types = &memory.memory_types[..memory.memory_type_count as usize];
-        let shares = types
-            .iter()
-            .any(|kind| kind.property_flags.contains(SHARED));
-        let shared_limit = if host_memory.is_some() || shares {
-            (properties11.max_memory_allocation_size).min(properties13.max_buffer_size)
-        } else {
-            0
-        };
+        let shared_limit =
+            shared_limit(&memory, host_memory.is_some(), &properties11, &properties13);
         let transform_feedback = features
             .transform_feedback
             .then(|| ash::ext::transform_feedback::Device::new(&instance, &device));
