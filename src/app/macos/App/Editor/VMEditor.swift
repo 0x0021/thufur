@@ -230,7 +230,7 @@ struct VMEditor: View {
         set: { minutes in
           config.power = minutes.map { PowerConfig(pauseAfterIdleMinutes: $0) }
         }),
-      defaultMinutes: model.agents.enabled ? 0 : IdlePauseSection.unsetMinutes)
+      defaultMinutes: model.agents.enabled ? 0 : IdlePause.unset)
   }
 
   private var hardware: some View {
