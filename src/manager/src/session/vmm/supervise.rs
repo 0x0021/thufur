@@ -485,22 +485,34 @@ impl<'a> Running<'a> {
             && state.get().status == Status::Running
             && state.idle() >= limit
         {
-            // A machine nobody has touched for long enough pauses itself,
-            // keeping its memory and open programs as they are.
-            let released = release(&mut self.connection, &mut self.held);
-            let paused = released.and_then(|()| self.connection.request(Request::Pause));
-            match paused {
-                Ok(()) => {
-                    self.ves.suspend();
-                    state.update(|state| state.ves_ready = false);
+            if state.busy() {
+                // A guest call is still running, which is use of the machine
+                // and not idleness; it stays up until the call ends, and the
+                // stretch it then waits counts from this moment.
+                state.touch();
+            } else {
+                // A machine nobody has touched for long enough pauses itself,
+                // keeping its memory and open programs as they are.
+                let released = release(&mut self.connection, &mut self.held);
+                let paused = released.and_then(|()| self.connection.request(Request::Pause));
+                match paused {
+                    Ok(()) => {
+                        // A paused machine gives its player back until it
+                        // resumes, as a paused one does by hand.
+                        if let Some(tools) = &self.machine.tools {
+                            tools.set_media(false);
+                        }
+                        self.ves.suspend();
+                        state.update(|state| state.ves_ready = false);
+                    }
+                    Err(error) => {
+                        let message = format!("Could not pause the idle virtual machine: {error}");
+                        let _ = self.context.log.record(Severity::Warning, &message, None);
+                    }
                 }
-                Err(error) => {
-                    let message = format!("Could not pause the idle virtual machine: {error}");
-                    let _ = self.context.log.record(Severity::Warning, &message, None);
-                }
+                // A failed attempt waits another full stretch before trying again.
+                state.touch();
             }
-            // A failed attempt waits another full stretch before trying again.
-            state.touch();
         }
         if self.battery_check.elapsed() >= Duration::from_secs(1) {
             self.battery_check = Instant::now();

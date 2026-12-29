@@ -3,7 +3,7 @@ use serde::Serialize;
 use std::{
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -170,6 +170,9 @@ pub(super) struct SessionState {
     /// change or any other request that means someone is using it. A machine
     /// left alone long enough pauses itself when its configuration asks.
     pub(super) activity: Mutex<Instant>,
+    /// How many guest calls are still running. A call that takes a while is
+    /// use of the machine, so the machine stays up until it ends.
+    pub(super) calls: AtomicUsize,
     /// Whether agents may use the machines now, shared with the manager: a
     /// machine that leaves its idle pause unset stays running while they may.
     pub(super) agents_enabled: Arc<AtomicBool>,
@@ -209,6 +212,12 @@ impl SessionState {
         self.activity.lock().unwrap().elapsed()
     }
 
+    /// Whether a guest call is still running, which keeps the machine up
+    /// until it ends.
+    pub(super) fn busy(&self) -> bool {
+        self.calls.load(Ordering::Acquire) > 0
+    }
+
     /// Whether agents may use the machines now.
     pub(super) fn agents_enabled(&self) -> bool {
         self.agents_enabled.load(Ordering::Acquire)
@@ -227,5 +236,53 @@ impl SessionState {
         if changed {
             self.desktop_updates.notify();
         }
+    }
+}
+
+/// A guest call that is still running. It holds the machine up: a command
+/// that takes minutes is use of the machine, not idleness.
+pub(super) struct Call<'a> {
+    state: &'a SessionState,
+}
+
+impl<'a> Call<'a> {
+    pub(super) fn new(state: &'a SessionState) -> Self {
+        state.calls.fetch_add(1, Ordering::AcqRel);
+        Self { state }
+    }
+}
+
+impl Drop for Call<'_> {
+    fn drop(&mut self) {
+        self.state.calls.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> SessionState {
+        SessionState {
+            value: Mutex::new(State::default()),
+            changed: Condvar::new(),
+            updates: Arc::new(crate::Updates::default()),
+            desktop: Mutex::default(),
+            desktop_updates: Arc::new(crate::Updates::default()),
+            activity: Mutex::new(Instant::now()),
+            calls: AtomicUsize::new(0),
+            agents_enabled: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    #[test]
+    fn a_guest_call_keeps_the_machine_busy() {
+        let state = state();
+        assert!(!state.busy());
+        {
+            let _call = Call::new(&state);
+            assert!(state.busy());
+        }
+        assert!(!state.busy());
     }
 }

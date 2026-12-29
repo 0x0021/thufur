@@ -22,7 +22,7 @@ use std::{
     net::{TcpListener, UdpSocket},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     thread::{self, JoinHandle},
     time::Instant,
@@ -368,6 +368,7 @@ impl Session {
             desktop: Mutex::default(),
             desktop_updates: Arc::clone(&updates.desktop),
             activity: Mutex::new(Instant::now()),
+            calls: AtomicUsize::new(0),
             agents_enabled,
         });
         let _ = reported.state.set(Arc::clone(&state));
@@ -615,6 +616,7 @@ impl Session {
     }
 
     pub fn write_clipboard(&self, text: &str) -> Result<(), String> {
+        self.state.touch();
         self.tools()?.write_clipboard(text)
     }
 
@@ -630,6 +632,7 @@ impl Session {
         window: u64,
         control: thufur_guest::protocol::message::WindowControl,
     ) -> Result<(), String> {
+        self.state.touch();
         self.tools()?.window_control(window, control);
         Ok(())
     }
@@ -647,12 +650,16 @@ impl Session {
         limit: std::time::Duration,
     ) -> Result<thufur_guest::Ran, String> {
         self.state.touch();
+        // A program that takes its time is use of the machine: it must not
+        // be paused halfway through.
+        let _call = state::Call::new(&self.state);
         self.tools()?.run(program, arguments, directory, limit)
     }
 
     /// As the guest's signed-in user.
     pub fn put_file(&self, path: &str, bytes: Vec<u8>) -> Result<u64, String> {
         self.state.touch();
+        let _call = state::Call::new(&self.state);
         let size = bytes.len() as u64;
         let source = Box::new(std::io::Cursor::new(bytes));
         self.tools()?.put_file(path, source, size, FILE)
@@ -660,6 +667,7 @@ impl Session {
 
     pub fn get_file(&self, path: &str, limit: usize) -> Result<Vec<u8>, String> {
         self.state.touch();
+        let _call = state::Call::new(&self.state);
         let sink = thufur_guest::protocol::transfer::Bytes::new(limit);
         self.tools()?.get_file(path, Box::new(sink.clone()), FILE)?;
         Ok(sink.take())
