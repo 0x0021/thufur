@@ -282,8 +282,9 @@ pub const IDLE_PAUSE_DEFAULT_MINUTES: u32 = 1;
 #[serde(default)]
 pub struct PowerConfig {
     /// Minutes without keyboard or mouse input before the machine pauses; 0
-    /// keeps it running, and absent follows the default: one minute, or
-    /// none while agents may use the machine.
+    /// keeps it running, and absent follows the default on macOS: one
+    /// minute, or none while agents may use the machine. The other apps
+    /// keep a machine that leaves it unset running.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pause_after_idle_minutes: Option<u32>,
 }
@@ -299,11 +300,23 @@ impl PowerConfig {
     /// setting, or the default when it leaves that unset, which pauses after
     /// a minute unless agents may use the machine.
     pub fn pause_minutes(&self, agents: bool) -> u32 {
-        self.pause_after_idle_minutes.unwrap_or(if agents {
-            0
-        } else {
-            IDLE_PAUSE_DEFAULT_MINUTES
-        })
+        match self.pause_after_idle_minutes {
+            Some(minutes) => minutes,
+            // The app that asked for the pause first runs on macOS, which is
+            // also the only one that has a place for the setting so far; the
+            // others keep their machines running until they name a default
+            // of their own.
+            #[cfg(target_os = "macos")]
+            None => {
+                if agents {
+                    0
+                } else {
+                    IDLE_PAUSE_DEFAULT_MINUTES
+                }
+            }
+            #[cfg(not(target_os = "macos"))]
+            None => 0,
+        }
     }
 }
 
